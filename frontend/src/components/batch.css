@@ -70,7 +70,7 @@
 .batch-return { width: 100%; min-height: 2.9rem; margin-top: .5rem; background: white; color: #185b4b; border: 1px solid #b9c9c1; }
 .batch-return:hover { background: #e3eee7; }
 .batch-message { margin: .65rem 0 0; }
-.balloons-main:has(.batch-panel) { width: 100%; max-width: 100%; min-width: 0; }
+.balloons-main.active-balloons { width: 100%; max-width: 100%; min-width: 0; }
 @media (max-width: 650px) {
   #root { padding: .75rem; }
   .balloons-main .problem-list { max-width: 100%; overflow-x: auto; padding-bottom: .4rem; }

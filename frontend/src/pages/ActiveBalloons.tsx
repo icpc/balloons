@@ -67,7 +67,7 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   ), [t]);
 
   return (
-    <main className="balloons-main">
+    <main className="balloons-main active-balloons">
       <h2 className="sr-only">{t('balloons.title')}</h2>
       <div className="contest-name"><strong>{contest.name}</strong></div>
       <BatchPanel contest={contest} infoHolder={infoHolder} />

@@ -50,13 +50,15 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
   const batchId = active[0]?.batchId;
   const mine = active.filter(b => b.batchId === batchId);
   const seats = contest.seats ?? [];
-  if (!seats.length && !mine.length) return null;
 
   const byHall = new Map<string | null, Map<string, Seat>>();
   for (const seat of seats) {
     if (!byHall.has(seat.hall)) byHall.set(seat.hall, new Map());
     byHall.get(seat.hall)!.set(seat.place, seat);
   }
+  const hasSeating = hall === null ? byHall.size > 0 : byHall.has(hall);
+  if (!batchId && !hasSeating) return null;
+
   const seatFor = (team?: Team) => team && byHall.get(team.hall)?.get(team.displayName);
   const eligible = balloons.filter(b => !b.isFTS && !b.delivered && !b.takenBy && seatFor(teamMap[b.teamId])
     && (hall === null || teamMap[b.teamId].hall === hall));
