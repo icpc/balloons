@@ -24,7 +24,7 @@ fun databaseModule(databaseConfig: DatabaseConfig): DatabaseModule {
                 .set(dbConnection)
                 .set(SQLDialect.H2),
         )
-    val balloonRepository = BalloonRepository(jooq)
+    val balloonRepository = BalloonRepository(jooq, databaseConfig)
     val secretKeyRepository = SecretKeyRepository(jooq)
     val volunteerRepository = VolunteerRepository(jooq)
     return DatabaseModule(balloonRepository, secretKeyRepository, volunteerRepository)

@@ -14,4 +14,5 @@ data class Balloon(
     val time: Duration,
     val takenBy: String? = null,
     val delivered: Boolean = false,
+    val batchId: String? = null,
 )

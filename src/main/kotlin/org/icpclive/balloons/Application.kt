@@ -11,6 +11,7 @@ import io.ktor.server.netty.Netty
 import org.icpclive.balloons.db.DatabaseConfig
 import org.icpclive.balloons.db.databaseModule
 import org.icpclive.balloons.event.EventStream
+import org.icpclive.balloons.event.loadSeating
 import org.icpclive.balloons.tools.H2Shell
 import org.icpclive.balloons.tools.ResetContest
 import org.icpclive.balloons.tools.Volunteer
@@ -42,7 +43,8 @@ object Application : CliktCommand("balloons") {
             return
         }
 
-        val eventStream = EventStream(database.balloonRepository, cdsSettings.toFlow().addComputedData())
+        val seats = loadSeating(cdsSettings.configDirectory.resolve("seating.json"))
+        val eventStream = EventStream(database.balloonRepository, cdsSettings.toFlow().addComputedData(), seats)
 
         embeddedServer(
             Netty,

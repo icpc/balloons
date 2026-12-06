@@ -2,8 +2,11 @@ package org.icpclive.balloons.event
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -32,9 +35,10 @@ class EventStreamTest {
     private class Fixture(
         val db: TestDatabase,
         val scope: CoroutineScope,
+        seats: List<Seat> = emptyList(),
     ) {
         val cds = FakeCds()
-        val stream = EventStream(db.module.balloonRepository, cds.flow).also { scope.launch { it.consumeCds() } }
+        val stream = EventStream(db.module.balloonRepository, cds.flow, seats).also { scope.launch { it.consumeCds() } }
 
         fun inbox() = stream.inbox(scope)
 
@@ -71,17 +75,160 @@ class EventStreamTest {
             }
     }
 
-    private fun streamTest(block: suspend Fixture.() -> Unit) =
-        runBlocking {
-            val scope = CoroutineScope(Dispatchers.Default)
-            try {
-                Fixture(TestDatabase(directory), scope).block()
-            } finally {
-                scope.cancel()
-            }
+    private fun streamTest(
+        seats: List<Seat> = emptyList(),
+        block: suspend Fixture.() -> Unit,
+    ) = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default)
+        try {
+            Fixture(TestDatabase(directory), scope, seats).block()
+        } finally {
+            scope.cancel()
         }
+    }
 
     private val ClientMessage.balloon get() = (event as BalloonUpdated).balloon
+
+    @Test
+    fun `a volunteer can deliver one stop and finish the rest later`() =
+        streamTest(listOf(Seat("t2", 0.0, 0.0), Seat("t3", 1.0, 0.0))) {
+            val alice = db.addVolunteer("alice")
+            val bob = db.addVolunteer("bob")
+            cds.contest(hiddenTeams = emptySet())
+            cds.run("a", "t2", "A")
+            cds.run("b", "t2", "B")
+            cds.run("c", "t3", "A")
+            awaitBalloons("a" to true, "b" to true, "c" to false)
+            assertTrue(stream.takeBatch(3, null, alice, "alice"))
+            val id = assertNotNull(snapshot().balloons.getValue("a").batchId)
+            val firstStop = DeliveryStop("t2")
+            assertFalse(stream.deliverBatch(id, bob, "bob", firstStop))
+            assertFalse(stream.deliverBatch(id, alice, "alice", DeliveryStop("t2", "Other hall")))
+            assertTrue(stream.deliverBatch(id, alice, "alice", firstStop))
+            assertFalse(stream.deliverBatch(id, alice, "alice", firstStop))
+            val remaining = snapshot().balloons.values.filterNot { it.delivered }
+            assertEquals(listOf("c"), remaining.map { it.runId })
+            assertEquals(id, remaining.single().batchId)
+            assertEquals("alice", remaining.single().takenBy)
+            assertTrue(stream.deliverBatch(id, alice, "alice"))
+            assertTrue(snapshot().balloons.values.all { it.delivered })
+        }
+
+    @Test
+    fun `only the owner can return the remaining balloons of a batch`() =
+        streamTest(listOf(Seat("B2", 1.0, 1.0, "North"), Seat("t2", 2.0, 1.0))) {
+            val alice = db.addVolunteer("alice")
+            val bob = db.addVolunteer("bob")
+            startedInbox()
+            cds.run("a", "t1", "A")
+            cds.run("b", "t1", "B")
+            cds.run("manual", "t2", "A")
+            awaitBalloons("a" to true, "b" to true, "manual" to false)
+            assertTrue(stream.takeBatch(2, "North", alice, "alice"))
+            val id = assertNotNull(snapshot().balloons.getValue("a").batchId)
+            assertTrue(stream.processCommand(TakeBalloon("manual"), alice))
+            assertEquals(id, snapshot().balloons.getValue("manual").batchId)
+            assertFalse(stream.returnBatch(id, bob, "bob"))
+            assertTrue(stream.processCommand(DeliverBalloon("b"), alice))
+            assertTrue(stream.returnBatch(id, alice, "alice"))
+            val after = snapshot().balloons
+            assertNull(after.getValue("a").batchId)
+            assertNull(after.getValue("a").takenBy)
+            assertTrue(after.getValue("b").delivered)
+            assertNull(after.getValue("manual").takenBy)
+            assertNull(after.getValue("manual").batchId)
+            assertTrue(stream.takeBatch(1, "North", bob, "bob"))
+            assertFalse(stream.returnBatch(id, alice, "alice"))
+            assertEquals("bob", snapshot().balloons.getValue("a").takenBy)
+        }
+
+    @Test
+    fun `simultaneous volunteers get disjoint batches`() =
+        streamTest(listOf(Seat("B2", 4.0, 2.0, "North"))) {
+            val volunteers = listOf("alice", "bob").associateWith { db.addVolunteer(it) }
+            startedInbox()
+            cds.run("r1", "t1", "A")
+            cds.run("r2", "t1", "B")
+            awaitBalloons("r1" to true, "r2" to true)
+            val results =
+                coroutineScope {
+                    volunteers.map { (login, id) -> async { stream.takeBatch(1, "North", id, login) } }.awaitAll()
+                }
+            assertTrue(results.all { it })
+            val assigned = snapshot().balloons.values
+            assertEquals(volunteers.keys, assigned.map { it.takenBy }.toSet())
+            assertEquals(2, assigned.mapNotNull { it.batchId }.distinct().size)
+        }
+
+    @Test
+    fun `a manual reservation and a quantity selection share a route across restarts`() =
+        streamTest(listOf(Seat("B2", 4.0, 2.0, "North"))) {
+            val alice = db.addVolunteer("alice")
+            val bob = db.addVolunteer("bob")
+            startedInbox()
+            cds.run("r1", "t1", "A")
+            cds.run("r2", "t1", "B")
+            cds.run("manual", "t2", "A")
+            awaitBalloons("r1" to true, "r2" to true, "manual" to false)
+            assertTrue(stream.processCommand(TakeBalloon("manual"), alice))
+            val batchId = assertNotNull(snapshot().balloons.getValue("manual").batchId)
+            assertTrue(stream.takeBatch(5, null, alice, "alice", batchId, expectedSize = 1))
+            assertFalse(stream.takeBatch(5, null, alice, "alice", batchId, expectedSize = 1))
+            assertEquals(batchId, snapshot().balloons.getValue("r1").batchId)
+            assertEquals(batchId, snapshot().balloons.getValue("r2").batchId)
+            assertFalse(stream.takeBatch(5, null, bob, "bob"))
+            assertFalse(stream.deliverBatch(batchId, bob, "bob"))
+            val restarted = Fixture(db, scope, listOf(Seat("B2", 4.0, 2.0, "North")))
+            restarted.startedInbox()
+            restarted.cds.run("r1", "t1", "A")
+            restarted.cds.run("r2", "t1", "B")
+            restarted.cds.run("manual", "t2", "A")
+            restarted.awaitBalloons("r1" to true, "r2" to true, "manual" to false)
+            assertEquals(batchId, restarted.snapshot().balloons.getValue("r2").batchId)
+            assertTrue(restarted.stream.deliverBatch(batchId, alice, "alice"))
+            val final = restarted.snapshot().balloons
+            assertTrue(final.getValue("r1").delivered)
+            assertTrue(final.getValue("r2").delivered)
+            assertTrue(final.getValue("manual").delivered)
+        }
+
+    @Test
+    fun `legacy manual reservations join each owner's route when the seating plan loads`() =
+        streamTest {
+            val alice = db.addVolunteer("alice")
+            val bob = db.addVolunteer("bob")
+
+            fun FakeCds.replay() {
+                contest(hiddenTeams = emptySet())
+                run("a", "t1", "A")
+                run("b", "t2", "A")
+                run("c", "t3", "A")
+                run("d", "t1", "B")
+                run("e", "t2", "B")
+            }
+            cds.replay()
+            awaitBalloons("a" to true, "b" to false, "c" to false, "d" to true, "e" to false)
+            val existing = "existing-route"
+            val first = snapshot().balloons.getValue("a")
+            assertTrue(db.module.balloonRepository.changeBatch(listOf(first), alice, existing, deliver = false))
+            assertTrue(stream.processCommand(TakeBalloon("b"), alice))
+            assertTrue(stream.processCommand(TakeBalloon("c"), bob))
+            assertTrue(stream.processCommand(TakeBalloon("d"), bob))
+            assertTrue(stream.processCommand(TakeBalloon("e"), alice))
+            assertTrue(stream.processCommand(DeliverBalloon("e"), alice))
+
+            val restarted = Fixture(db, scope, listOf(Seat("B2", 0.0, 0.0, "North")))
+            restarted.cds.replay()
+            restarted.awaitBalloons("a" to true, "b" to false, "c" to false, "d" to true, "e" to false)
+            val migrated = restarted.snapshot().balloons
+            assertEquals(existing, migrated.getValue("a").batchId)
+            assertEquals(existing, migrated.getValue("b").batchId)
+            val bobsRoute = assertNotNull(migrated.getValue("c").batchId)
+            assertTrue(bobsRoute != existing)
+            assertEquals(bobsRoute, migrated.getValue("d").batchId)
+            assertTrue(migrated.getValue("e").delivered)
+            assertNull(migrated.getValue("e").batchId)
+        }
 
     @Test
     fun `subscriber first receives the state with the contest`() =

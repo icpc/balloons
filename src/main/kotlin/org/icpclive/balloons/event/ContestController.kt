@@ -1,10 +1,13 @@
 package org.icpclive.balloons.event
 
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.principal
+import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
@@ -32,6 +35,20 @@ data class UserInfo(
     val language: Language,
 )
 
+@Serializable
+private data class BatchRequest(
+    val count: Int,
+    val hall: String? = null,
+    val batchId: String? = null,
+    val expectedSize: Int = 0,
+)
+
+@Serializable
+data class DeliveryStop(
+    val place: String,
+    val hall: String? = null,
+)
+
 fun Route.contestController(
     eventStream: EventStream,
     webSocketAuthenticator: WebSocketAuthenticator,
@@ -55,6 +72,36 @@ fun Route.contestController(
                     ),
                 )
             }
+        }
+    }
+
+    authenticate {
+        post("/api/batches") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+            val request = call.receive<BatchRequest>()
+            if (request.count <= 0) return@post call.respond(HttpStatusCode.BadRequest)
+            val ok = eventStream.takeBatch(request.count, request.hall, user.id!!, user.login, request.batchId, request.expectedSize)
+            call.respond(if (ok) HttpStatusCode.NoContent else HttpStatusCode.Conflict)
+        }
+        post("/api/batches/{id}/return") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+            val ok = eventStream.returnBatch(call.parameters["id"]!!, user.id!!, user.login)
+            call.respond(if (ok) HttpStatusCode.NoContent else HttpStatusCode.Conflict)
+        }
+        post("/api/batches/{id}/deliver-stop") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+            val stop = call.receive<DeliveryStop>()
+            val ok = eventStream.deliverBatch(call.parameters["id"]!!, user.id!!, user.login, stop)
+            call.respond(if (ok) HttpStatusCode.NoContent else HttpStatusCode.Conflict)
+        }
+        post("/api/batches/{id}/deliver") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+            val ok = eventStream.deliverBatch(call.parameters["id"]!!, user.id!!, user.login)
+            call.respond(if (ok) HttpStatusCode.NoContent else HttpStatusCode.Conflict)
         }
     }
 

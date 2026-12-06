@@ -43,10 +43,19 @@ export interface Balloon {
   problemId: string
   time: number
   takenBy: string | null
+  batchId?: string | null
   delivered: boolean
 }
 
+export interface Seat {
+  place: string
+  x: number
+  y: number
+  hall: string | null
+}
+
 export interface Contest {
+  seats?: Seat[]
   name: string
   teams: Team[]
   problems: Problem[]

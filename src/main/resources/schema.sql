@@ -18,3 +18,5 @@ create table if not exists balloon (
 create table if not exists secret_key (
     data binary(32) not null
 );
+
+alter table balloon add column if not exists batch_id varchar(36);

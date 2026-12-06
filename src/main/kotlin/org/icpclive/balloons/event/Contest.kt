@@ -8,6 +8,7 @@ data class Contest(
     val name: String,
     val teams: List<Team>,
     val problems: List<Problem>,
+    val seats: List<Seat> = emptyList(),
 ) {
     constructor(contestInfo: ContestInfo) : this(
         name = contestInfo.name,

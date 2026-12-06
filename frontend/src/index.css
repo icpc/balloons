@@ -313,6 +313,44 @@ dialog form:last-of-type {
   display: table;
 }
 
+.balloons-main .balloon-list[hidden] {
+  display: none;
+}
+
+.balloon-list-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(100%, 52rem);
+  min-height: 3rem;
+  padding: .4rem 1rem;
+  border: 1px solid #b9c9c1;
+  border-radius: .65rem;
+  color: #183b32;
+  background: #f8faf8;
+  font: inherit;
+  text-align: left;
+}
+
+.balloon-list-toggle:hover {
+  background: #e3eee7;
+}
+
+.balloon-list-toggle::after {
+  content: '';
+  width: .46em;
+  height: .46em;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.balloon-list-toggle[aria-expanded=true]::after {
+  transform: rotate(225deg);
+}
+
 .balloon-row {
   display: table-row;
 }

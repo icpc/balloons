@@ -2,6 +2,7 @@ import { Navigate } from 'react-router-dom';
 import { InfoHolder } from '../types';
 import { GlobalError } from '../components/GlobalError';
 import { useCallback, useMemo } from 'react';
+import BatchPanel from '../components/BatchPanel';
 import ProblemList from '../components/ProblemList';
 import BalloonList from '../components/BalloonList';
 import { useSelector } from 'react-redux';
@@ -63,6 +64,7 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
     <main className="balloons-main">
       <h2 className="sr-only">{t('balloons.title')}</h2>
       <div className="contest-name"><strong>{contest.name}</strong></div>
+      <BatchPanel contest={contest} infoHolder={infoHolder} />
       <ProblemList contest={contest} balloons={filteredBalloons} />
       <BalloonList
         title={t('balloons.youCarry')}
@@ -72,6 +74,7 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
       />
       <BalloonList
         title={t('balloons.available')}
+        collapsibleId="available-balloons"
         balloons={queuedBalloons}
         contest={contest}
         actions={queuedActions}

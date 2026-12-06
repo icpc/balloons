@@ -134,3 +134,21 @@ All of this wouldn't work without [ICPC Live tools](https://github.com/icpc/live
 
 - [ ] Store time of run and delivery and show it in interface
 - [ ] Tests
+
+## Seating and batch delivery
+
+Put `seating.json` next to `settings.json`. Each entry describes a table. Use the same units on both axes, with X increasing to the right and Y upwards. Leave gaps between groups of tables to represent aisles. Table labels are strings and may be renumbered independently of their coordinates.
+
+```json
+[
+  {"place": "100", "x": 0, "y": 1},
+  {"place": "101", "x": 1, "y": 1},
+  {"place": "200", "x": 0, "y": 0}
+]
+```
+
+Assign teams to tables with the existing `place` column in `custom-fields.csv`. If using halls, add the matching `hall` string to both the CSV row and the seat. A table can appear on the map without an assigned team. The example layout in `release-archive/examples/seating.json` has 196 tables. Restart the server after changing coordinates.
+
+On the queue page, choose a quantity and take a batch. The server starts with the oldest available submission at a mapped table in the selected hall. It fills the batch in that hall by minimizing the largest straight-line distance to the tables already selected. At equal distance it prefers the most frequent matching balloon color in the batch, then the oldest submission. When fewer balloons are available, it assigns those that remain. Teams without coordinates still appear in the manual queue.
+
+The volunteer sees stops in visiting order, starting at the oldest submission and continuing to the nearest remaining table. Each stop shows the problem letters and colors to deliver. Tapping a stop zooms the map. With multiple stops left, **Done** beside a table marks its balloons delivered and removes that stop from the route. Use the batch delivery button for the last table. The batch survives reconnects and can be marked delivered together. Use **Return batch** to put all its undelivered balloons back in the queue in submission order. Taking a balloon from the available queue adds its table and color to the same route. Use **Add more balloons** to extend the route by quantity. A route spanning multiple halls shows a separate seating plan for each hall.

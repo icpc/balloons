@@ -2,6 +2,7 @@ package org.icpclive.balloons.event
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel.Factory.UNLIMITED
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.icpclive.balloons.db.BalloonRepository
 import org.icpclive.balloons.db.tables.references.BALLOON
 import org.icpclive.balloons.db.tables.references.VOLUNTEER
@@ -19,11 +21,13 @@ import org.icpclive.cds.api.ContestInfo
 import org.icpclive.cds.api.RunInfo
 import org.icpclive.cds.api.RunResult
 import org.icpclive.cds.util.getLogger
+import java.util.UUID
 import kotlin.getValue
 
 class EventStream(
     private val balloonRepository: BalloonRepository,
     private val cds: Flow<ContestUpdate>,
+    private val seats: List<Seat> = emptyList(),
 ) {
     // We maintain current [state] of the contest, and [eventFlow] with updates to that state.
     // When new subscriber arrives, they receive state at the time of connection, and all subsequent updates.
@@ -38,6 +42,7 @@ class EventStream(
     private val mutex = Mutex()
 
     suspend fun consumeCds() {
+        if (seats.isNotEmpty()) balloonRepository.unifyActiveBatches()
         cds.buffer(capacity = UNLIMITED).collect { event ->
             when (event) {
                 is RunUpdate -> {
@@ -85,7 +90,7 @@ class EventStream(
 
             val commandResult =
                 when (command) {
-                    is TakeBalloon -> balloonRepository.reserveBalloon(balloon, volunteerId)
+                    is TakeBalloon -> reserveBalloon(balloon, volunteerId)
                     is DropBalloon -> balloonRepository.dropBalloon(balloon, volunteerId)
                     is DeliverBalloon -> balloonRepository.deliverBalloon(balloon, volunteerId)
                 }
@@ -104,8 +109,85 @@ class EventStream(
         }
     }
 
+    private suspend fun reserveBalloon(
+        balloon: Balloon,
+        volunteerId: Long,
+    ): Boolean {
+        if (seats.isEmpty() || balloon.takenBy != null || balloon.delivered) {
+            return balloonRepository.reserveBalloon(balloon, volunteerId)
+        }
+        return balloonRepository.changeBatch(listOf(balloon), volunteerId, activeOrNewBatch(volunteerId), deliver = false)
+    }
+
+    private suspend fun activeOrNewBatch(volunteerId: Long): String =
+        balloonRepository.activeBatchId(volunteerId) ?: UUID.randomUUID().toString()
+
+    suspend fun takeBatch(
+        count: Int,
+        hall: String?,
+        volunteerId: Long,
+        login: String,
+        batchId: String? = null,
+        expectedSize: Int = 0,
+    ): Boolean =
+        mutex.withLock {
+            val active = state.balloons.values.filter { it.batchId != null && it.takenBy == login && !it.delivered }
+            if (count <= 0 || active.size != expectedSize || active.firstOrNull()?.batchId != batchId) return false
+            val balloons = state.selectBatch(count, hall)
+            changeBatch(balloons, volunteerId, login, batchId ?: activeOrNewBatch(volunteerId), deliver = false)
+        }
+
+    suspend fun deliverBatch(
+        batchId: String,
+        volunteerId: Long,
+        login: String,
+        stop: DeliveryStop? = null,
+    ): Boolean =
+        mutex.withLock {
+            val teams = state.contest.teams.associateBy { it.id }
+            val balloons =
+                state.balloons.values.filter { balloon ->
+                    val team = teams[balloon.teamId]
+                    val atStop = stop == null || (stop.place == (team?.displayName ?: balloon.teamId) && stop.hall == team?.hall)
+                    atStop && balloon.batchId == batchId && balloon.takenBy == login && !balloon.delivered
+                }
+            changeBatch(balloons, volunteerId, login, batchId, deliver = true)
+        }
+
+    suspend fun returnBatch(
+        batchId: String,
+        volunteerId: Long,
+        login: String,
+    ): Boolean =
+        mutex.withLock {
+            withContext(NonCancellable) {
+                if (!balloonRepository.returnBatch(batchId, volunteerId)) return@withContext false
+                for (balloon in state.balloons.values) {
+                    if (balloon.batchId == batchId && balloon.takenBy == login && !balloon.delivered) {
+                        publish(BalloonUpdated(balloon.copy(takenBy = null, batchId = null)))
+                    }
+                }
+                true
+            }
+        }
+
+    private suspend fun changeBatch(
+        balloons: List<Balloon>,
+        volunteerId: Long,
+        login: String,
+        batchId: String,
+        deliver: Boolean,
+    ): Boolean =
+        withContext(NonCancellable) {
+            if (balloons.isEmpty() || !balloonRepository.changeBatch(balloons, volunteerId, batchId, deliver)) return@withContext false
+            for (balloon in balloons) {
+                publish(BalloonUpdated(balloon.copy(takenBy = login, batchId = batchId, delivered = deliver)))
+            }
+            true
+        }
+
     private suspend fun processContestInfo(contestInfo: ContestInfo) {
-        val newContest = Contest(contestInfo)
+        val newContest = Contest(contestInfo).copy(seats = seats)
 
         mutex.withLock {
             if (newContest != state.contest) {
@@ -167,6 +249,7 @@ class EventStream(
         val delivery = balloonRepository.getDelivery(this)
         return this.copy(
             takenBy = delivery?.get(VOLUNTEER.LOGIN),
+            batchId = delivery?.get(BALLOON.BATCH_ID),
             delivered = delivery?.get(BALLOON.DELIVERED) ?: false,
         )
     }
