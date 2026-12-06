@@ -30,8 +30,14 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
       .sort((a, b) => teamId(a, teamMap).localeCompare(teamId(b, teamMap)));
   }, [filteredBalloons, infoHolder.info.login, teamMap]);
 
-  const queuedBalloons = useMemo(() => {
-    return filteredBalloons.filter(balloon => balloon.takenBy === null && !balloon.delivered);
+  const { regular, firstToSolve } = useMemo(() => {
+    const regular: Balloon[] = [];
+    const firstToSolve: Balloon[] = [];
+    for (const balloon of filteredBalloons) {
+      if (balloon.takenBy !== null || balloon.delivered) continue;
+      (balloon.isFTS ? firstToSolve : regular).push(balloon);
+    }
+    return { regular, firstToSolve };
   }, [filteredBalloons]);
 
   const takenBalloons = useMemo(() => {
@@ -73,9 +79,16 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
         actions={myActions}
       />
       <BalloonList
+        title={t('balloons.firstToSolve')}
+        collapsibleId="first-to-solve-balloons"
+        balloons={firstToSolve}
+        contest={contest}
+        actions={queuedActions}
+      />
+      <BalloonList
         title={t('balloons.available')}
         collapsibleId="available-balloons"
-        balloons={queuedBalloons}
+        balloons={regular}
         contest={contest}
         actions={queuedActions}
       />

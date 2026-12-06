@@ -10,6 +10,7 @@ import org.icpclive.balloons.event.Balloon
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.exception.IntegrityConstraintViolationException
+import org.jooq.impl.DSL.row
 import java.sql.DriverManager
 
 class BalloonRepository(
@@ -20,7 +21,7 @@ class BalloonRepository(
      * @return record containing delivery status (`BALLOON.DELIVERED`) and responsible volunteer login (`VOLUNTEER.LOGIN`)
      */
     suspend fun getDelivery(balloon: Balloon): Record? =
-        jooq.select(BALLOON.DELIVERED, BALLOON.BATCH_ID, VOLUNTEER.LOGIN)
+        jooq.select(BALLOON.DELIVERED, BALLOON.BATCH_ID, BALLOON.VOLUNTEER_ID, VOLUNTEER.LOGIN)
             .from(BALLOON)
             .leftJoin(VOLUNTEER).on(BALLOON.VOLUNTEER_ID.eq(VOLUNTEER.ID))
             .where(
@@ -88,30 +89,32 @@ class BalloonRepository(
             )
             .awaitSingle() > 0
 
-    suspend fun unifyActiveBatches() {
-        // Older individually reserved balloons have no batch ID. Reuse an existing route if present.
-        withContext(Dispatchers.IO) {
-            jooq.execute(
-                """
-                merge into balloon b using (
-                    select volunteer_id, coalesce(min(batch_id), cast(random_uuid() as varchar)) as route_id
-                    from balloon where volunteer_id is not null and delivered = false group by volunteer_id
-                ) r on b.volunteer_id = r.volunteer_id
-                when matched and b.delivered = false and b.batch_id is distinct from r.route_id
-                    then update set batch_id = r.route_id
-                """.trimIndent(),
+    suspend fun setReservedBatch(
+        balloon: Balloon,
+        volunteerId: Long,
+        batchId: String?,
+    ) {
+        jooq.update(BALLOON)
+            .set(BALLOON.BATCH_ID, batchId)
+            .where(
+                BALLOON.PROBLEM_ID.eq(balloon.problemId),
+                BALLOON.TEAM_ID.eq(balloon.teamId),
+                BALLOON.VOLUNTEER_ID.eq(volunteerId),
+                BALLOON.DELIVERED.eq(false),
             )
-        }
+            .awaitSingle()
     }
 
     suspend fun activeBatchId(volunteerId: Long): String? =
         jooq.select(BALLOON.BATCH_ID)
             .from(BALLOON)
             .where(BALLOON.VOLUNTEER_ID.eq(volunteerId), BALLOON.DELIVERED.eq(false), BALLOON.BATCH_ID.isNotNull)
+            .orderBy(BALLOON.BATCH_ID)
             .limit(1)
             .awaitFirstOrNull()?.value1()
 
     suspend fun returnBatch(
+        balloons: List<Balloon>,
         batchId: String,
         volunteerId: Long,
     ): Boolean =
@@ -119,6 +122,7 @@ class BalloonRepository(
             .setNull(BALLOON.VOLUNTEER_ID)
             .setNull(BALLOON.BATCH_ID)
             .where(
+                row(BALLOON.TEAM_ID, BALLOON.PROBLEM_ID).`in`(balloons.map { row(it.teamId, it.problemId) }),
                 BALLOON.BATCH_ID.eq(batchId),
                 BALLOON.VOLUNTEER_ID.eq(volunteerId),
                 BALLOON.DELIVERED.eq(false),

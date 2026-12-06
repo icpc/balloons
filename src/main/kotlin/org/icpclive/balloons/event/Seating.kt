@@ -40,7 +40,7 @@ fun State.selectBatch(
     val problems = contest.problems.associateBy { it.id }
     val candidates =
         balloons.values.mapNotNull { balloon ->
-            if (balloon.delivered || balloon.takenBy != null) return@mapNotNull null
+            if (balloon.isFTS || balloon.delivered || balloon.takenBy != null) return@mapNotNull null
             val team = teams[balloon.teamId] ?: return@mapNotNull null
             if (hall != null && hall != team.hall) return@mapNotNull null
             val seat = seats[team.hall to team.displayName] ?: return@mapNotNull null

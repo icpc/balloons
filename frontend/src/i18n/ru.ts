@@ -66,6 +66,7 @@ export default {
     title: 'Шарики',
     youCarry: 'Вы несёте',
     available: 'Можно нести',
+    firstToSolve: 'FTS (первые решения)',
     inProgress: 'В пути',
     actions: {
       done: 'Готово',

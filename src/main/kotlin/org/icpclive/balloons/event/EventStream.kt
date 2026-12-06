@@ -42,7 +42,6 @@ class EventStream(
     private val mutex = Mutex()
 
     suspend fun consumeCds() {
-        if (seats.isNotEmpty()) balloonRepository.unifyActiveBatches()
         cds.buffer(capacity = UNLIMITED).collect { event ->
             when (event) {
                 is RunUpdate -> {
@@ -113,7 +112,7 @@ class EventStream(
         balloon: Balloon,
         volunteerId: Long,
     ): Boolean {
-        if (seats.isEmpty() || balloon.takenBy != null || balloon.delivered) {
+        if (balloon.isFTS || seats.isEmpty() || balloon.takenBy != null || balloon.delivered) {
             return balloonRepository.reserveBalloon(balloon, volunteerId)
         }
         return balloonRepository.changeBatch(listOf(balloon), volunteerId, activeOrNewBatch(volunteerId), deliver = false)
@@ -161,11 +160,10 @@ class EventStream(
     ): Boolean =
         mutex.withLock {
             withContext(NonCancellable) {
-                if (!balloonRepository.returnBatch(batchId, volunteerId)) return@withContext false
-                for (balloon in state.balloons.values) {
-                    if (balloon.batchId == batchId && balloon.takenBy == login && !balloon.delivered) {
-                        publish(BalloonUpdated(balloon.copy(takenBy = null, batchId = null)))
-                    }
+                val balloons = state.balloons.values.filter { it.batchId == batchId && it.takenBy == login && !it.delivered }
+                if (balloons.isEmpty() || !balloonRepository.returnBatch(balloons, batchId, volunteerId)) return@withContext false
+                for (balloon in balloons) {
+                    publish(BalloonUpdated(balloon.copy(takenBy = null, batchId = null)))
                 }
                 true
             }
@@ -247,10 +245,22 @@ class EventStream(
 
     private suspend fun Balloon.withDelivery(): Balloon {
         val delivery = balloonRepository.getDelivery(this)
+        val storedBatch = delivery?.get(BALLOON.BATCH_ID)
+        val owner = delivery?.get(BALLOON.VOLUNTEER_ID)
+        val delivered = delivery?.get(BALLOON.DELIVERED) ?: false
+        // The feed determines FTS, including after a rejudge or a restart with older reservations.
+        val batchId =
+            when {
+                owner == null || delivered -> storedBatch
+                isFTS -> null
+                seats.isEmpty() -> storedBatch
+                else -> activeOrNewBatch(owner)
+            }
+        if (owner != null && batchId != storedBatch) balloonRepository.setReservedBatch(this, owner, batchId)
         return this.copy(
             takenBy = delivery?.get(VOLUNTEER.LOGIN),
-            batchId = delivery?.get(BALLOON.BATCH_ID),
-            delivered = delivery?.get(BALLOON.DELIVERED) ?: false,
+            batchId = batchId,
+            delivered = delivered,
         )
     }
 

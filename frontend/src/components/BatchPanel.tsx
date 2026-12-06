@@ -46,7 +46,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [message, setMessage] = useState('');
-  const active = balloons.filter(b => b.batchId && !b.delivered && b.takenBy === infoHolder.info.login);
+  const active = balloons.filter(b => !b.isFTS && b.batchId && !b.delivered && b.takenBy === infoHolder.info.login);
   const batchId = active[0]?.batchId;
   const mine = active.filter(b => b.batchId === batchId);
   const seats = contest.seats ?? [];
@@ -58,7 +58,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
     byHall.get(seat.hall)!.set(seat.place, seat);
   }
   const seatFor = (team?: Team) => team && byHall.get(team.hall)?.get(team.displayName);
-  const eligible = balloons.filter(b => !b.delivered && !b.takenBy && seatFor(teamMap[b.teamId])
+  const eligible = balloons.filter(b => !b.isFTS && !b.delivered && !b.takenBy && seatFor(teamMap[b.teamId])
     && (hall === null || teamMap[b.teamId].hall === hall));
   const nextHall = eligible.length ? teamMap[eligible[0].teamId].hall : hall ?? seats[0]?.hall ?? null;
   const available = eligible.filter(b => teamMap[b.teamId].hall === nextHall).length;

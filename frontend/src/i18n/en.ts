@@ -66,6 +66,7 @@ export default {
     title: 'Balloons',
     youCarry: 'You are carrying',
     available: 'Available',
+    firstToSolve: 'FTS (first to solve)',
     inProgress: 'In progress',
     actions: {
       done: 'Done',
