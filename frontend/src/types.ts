@@ -52,6 +52,7 @@ export interface Seat {
   x: number
   y: number
   hall: string | null
+  row: number
 }
 
 export interface Contest {

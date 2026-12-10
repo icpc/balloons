@@ -22,12 +22,16 @@ function orderedStops(stops: Stop[]) {
   const route: Stop[] = [];
   while (remaining.length) {
     const last = route[route.length - 1]?.seat;
+    const rowChange = (stop: Stop) => Number(last !== undefined && last.row !== stop.seat?.row);
     const distance = (stop: Stop) => last && stop.seat && last.hall === stop.hall
       ? Math.hypot(last.x - stop.seat.x, last.y - stop.seat.y)
       : Infinity;
     let nearest = 0;
     for (let i = 1; i < remaining.length; i++) {
-      if (distance(remaining[i]) < distance(remaining[nearest])) nearest = i;
+      const candidate = remaining[i];
+      const best = remaining[nearest];
+      const rowDifference = rowChange(candidate) - rowChange(best);
+      if (rowDifference < 0 || (rowDifference === 0 && distance(candidate) < distance(best))) nearest = i;
     }
     route.push(...remaining.splice(nearest, 1));
   }

@@ -27,8 +27,10 @@ import kotlin.getValue
 class EventStream(
     private val balloonRepository: BalloonRepository,
     private val cds: Flow<ContestUpdate>,
-    private val seats: List<Seat> = emptyList(),
+    seats: List<Seat> = emptyList(),
 ) {
+    private val seats = seats.withRows()
+
     // We maintain current [state] of the contest, and [eventFlow] with updates to that state.
     // When new subscriber arrives, they receive state at the time of connection, and all subsequent updates.
     // To avoid locking by slow clients, we extend buffer capacity of the flow. It may eat RAM.
@@ -132,7 +134,7 @@ class EventStream(
         mutex.withLock {
             val active = state.balloons.values.filter { it.batchId != null && it.takenBy == login && !it.delivered }
             if (count <= 0 || active.size != expectedSize || active.firstOrNull()?.batchId != batchId) return false
-            val balloons = state.selectBatch(count, hall)
+            val balloons = state.selectBatch(count, hall, active)
             changeBatch(balloons, volunteerId, login, batchId ?: activeOrNewBatch(volunteerId), deliver = false)
         }
 

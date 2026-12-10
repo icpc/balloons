@@ -13,7 +13,24 @@ data class Seat(
     val x: Double,
     val y: Double,
     val hall: String? = null,
+    val row: Int? = null,
 )
+
+/** Assign the same row ID to consecutive tables up to the next aisle, including tables without runs. */
+internal fun List<Seat>.withRows(): List<Seat> {
+    var nextRow = 0
+    return groupBy { it.hall }.values.flatMap { hall ->
+        val lines = hall.groupBy { it.y }.values.map { line -> line.sortedBy { it.x } }
+        val spacing = lines.flatMap { line -> line.zipWithNext { a, b -> b.x - a.x } }.minOrNull() ?: 0.0
+        lines.flatMap { line ->
+            var row = nextRow++
+            line.mapIndexed { index, seat ->
+                if (index > 0 && seat.x - line[index - 1].x > 1.5 * spacing) row = nextRow++
+                seat.copy(row = row)
+            }
+        }
+    }
+}
 
 fun loadSeating(path: Path): List<Seat> {
     if (path.notExists()) return emptyList()
@@ -33,39 +50,51 @@ private data class Candidate(
 fun State.selectBatch(
     count: Int,
     hall: String?,
+    active: List<Balloon> = emptyList(),
 ): List<Balloon> {
     if (count < 1) return emptyList()
     val seats = contest.seats.associateBy { it.hall to it.place }
     val teams = contest.teams.associateBy { it.id }
     val problems = contest.problems.associateBy { it.id }
-    val candidates =
-        balloons.values.mapNotNull { balloon ->
-            if (balloon.isFTS || balloon.delivered || balloon.takenBy != null) return@mapNotNull null
-            val team = teams[balloon.teamId] ?: return@mapNotNull null
-            if (hall != null && hall != team.hall) return@mapNotNull null
-            val seat = seats[team.hall to team.displayName] ?: return@mapNotNull null
-            Candidate(balloon, seat, problems[balloon.problemId]?.color?.lowercase() ?: balloon.problemId)
-        }.toMutableList()
+
+    fun mapped(balloon: Balloon): Candidate? {
+        val team = teams[balloon.teamId] ?: return null
+        if (hall != null && hall != team.hall) return null
+        val seat = seats[team.hall to team.displayName] ?: return null
+        return Candidate(balloon, seat, problems[balloon.problemId]?.color?.lowercase() ?: balloon.problemId)
+    }
+
+    val candidates = balloons.values.filter { !it.isFTS && !it.delivered && it.takenBy == null }.mapNotNull(::mapped).toMutableList()
     val byTime = compareBy<Candidate>({ it.balloon.time }, { it.balloon.runId })
     val first = candidates.minWithOrNull(byTime) ?: return emptyList()
-    candidates.removeAll { it == first || it.seat.hall != first.seat.hall }
-    val chosen = mutableListOf(first)
-    val colorCounts = mutableMapOf(first.color to 1)
-    val distances = mutableMapOf<Seat, Double>()
-    while (chosen.size < count && candidates.isNotEmpty()) {
-        val last = chosen.last().seat
-        for (seat in candidates.map { it.seat }.distinct()) {
-            distances[seat] = maxOf(distances[seat] ?: 0.0, hypot(last.x - seat.x, last.y - seat.y))
+    candidates.removeAll { it.seat.hall != first.seat.hall }
+    val carried = active.mapNotNull(::mapped).filter { it.seat.hall == first.seat.hall }
+    val chosen = mutableListOf<Balloon>()
+    val seed =
+        carried.ifEmpty {
+            chosen.add(first.balloon)
+            candidates.remove(first)
+            listOf(first)
         }
+    var currentRow = seed.minWith(byTime).seat.row
+    val colorCounts = seed.groupingBy { it.color }.eachCount().toMutableMap()
+    val seedSeats = seed.map { it.seat }.distinct()
+    val distances = candidates.map { it.seat }.distinct().associateWith { seat -> seedSeats.maxOf { it.distanceTo(seat) } }.toMutableMap()
+    while (chosen.size < count && candidates.isNotEmpty()) {
         val next =
             candidates.minWith(
-                compareBy<Candidate> { distances.getValue(it.seat) }
+                compareBy<Candidate> { it.seat.row != currentRow }
+                    .thenBy { distances.getValue(it.seat) }
                     .thenByDescending { colorCounts[it.color] ?: 0 }
                     .then(byTime),
             )
         candidates.remove(next)
-        chosen.add(next)
+        chosen.add(next.balloon)
         colorCounts[next.color] = (colorCounts[next.color] ?: 0) + 1
+        currentRow = next.seat.row
+        distances.replaceAll { seat, distance -> maxOf(distance, next.seat.distanceTo(seat)) }
     }
-    return chosen.map { it.balloon }
+    return chosen
 }
+
+private fun Seat.distanceTo(other: Seat) = hypot(x - other.x, y - other.y)
