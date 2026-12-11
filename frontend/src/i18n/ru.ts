@@ -42,6 +42,7 @@ export default {
   },
   inflation: {
     title: 'Надувание',
+    heading: 'Надувание · СПб',
     station: 'Пост {{n}}',
     board: 'Табло',
     queue: 'Очередь',
@@ -49,7 +50,7 @@ export default {
     stationSettings: 'Настройки поста',
     batchSize: 'Размер следующей партии',
     skipLength: 'Пропуск на столько партий',
-    contestStock: 'Стартовый запас контеста',
+    contestStock: 'Стартовый запас СПб',
     stockHint: 'Сколько шаров было готово до начала тура. Запас общий для всех постов.',
     openingStock: 'Уже готово до старта',
     color: 'Цвет',

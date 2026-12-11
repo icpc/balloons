@@ -165,9 +165,9 @@ The volunteer sees stops in visiting order, starting at the oldest submission an
 
 ## Inflation station
 
-Open **Inflation** (`/inflation`) as an approved volunteer. Each browser profile remembers one numbered station across reloads and changes of operator. Use separate devices or profiles for independent stations. A new station starts paused. Enter the contest-wide opening stock by physical color in **Settings**, then press **Resume**.
+Open **Inflation** (`/inflation`) as an approved volunteer. Each browser profile remembers one numbered station across reloads and changes of operator. Use separate devices or profiles for independent stations. A new station starts paused. Enter the St Petersburg opening stock by physical color in **Settings**, then press **Resume**.
 
-The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from all ordinary solves of that color. Delivery and hall filters are independent of inflation. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
+The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from ordinary solves of that color by teams whose `hall` is `spb` in `custom-fields.csv`. The same hall rule applies to the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
 
 **Space** confirms the current batch. **Right Shift + minus** releases it and defers the color on this station for the configured number of completed batches. Use **Restore now** to end a deferral early. **Partial batch** records the actual count. **Undo** restores the last counted quantity and releases its automatically assigned successor. **Pause** takes effect after the current batch. A reload restores the current reservation, and a settings change applies to subsequent assignments.
 
@@ -177,7 +177,7 @@ For future CV integration, each batch has a stable ID, station, color, UTC start
 
 ### Timed demo replay
 
-The [included demo](release-archive/examples/inflation-replay/replay.json) replays 6,064 solves at 728 tables in four halls. Use its directory as `PATH` in the commands below. In a release ZIP, the directory is `examples/inflation-replay`.
+The [included demo](release-archive/examples/inflation-replay/replay.json) replays 6,064 solves at 728 tables in four halls. Inflation follows the 196 tables in `spb`. Delivery covers all four halls. Use its directory as `PATH` in the commands below. In a release ZIP, the directory is `examples/inflation-replay`.
 
 Run `java -jar balloons.jar -c PATH --demo-replay` to replay the timestamped solves from `PATH/replay.json`. The file uses the same JSON shape as the initial authenticated `/api/balloons` WebSocket snapshot, including contest problems, teams, seats and balloons. Each team's `displayName` and `hall` locate its table. The server scales the original contest times so the last solution arrives at 10:00. All connected delivery and inflation stations share the same clock.
 

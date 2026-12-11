@@ -101,7 +101,11 @@ internal class InflationDemand(
     private val palette: InflationPalette,
 ) {
     private val problemColors = state.contest.problems.associate { it.id to palette.key(it.color) }
-    private val requests = state.balloons.values.filterNot { it.isFTS }.groupBy { problemColors[it.problemId] }
+    private val spbTeams = state.contest.teams.filter { it.hall == "spb" }.mapTo(mutableSetOf()) { it.id }
+    private val requests =
+        state.balloons.values.asSequence()
+            .filter { !it.isFTS && it.teamId in spbTeams }
+            .groupBy { problemColors[it.problemId] }
     val unassigned = requests[null]?.size ?: 0
 
     fun queue(

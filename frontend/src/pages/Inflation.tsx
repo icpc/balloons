@@ -78,7 +78,7 @@ function Station({ token }: { token: string }) {
     <main
       ref={main}
       tabIndex={-1}
-      aria-label={t('inflation.title')}
+      aria-label={t('inflation.heading')}
       className={`infl-station ${screen === 'board' ? 'infl-dark' : 'infl-light'}`}
       onKeyDown={(e) => {
         if (screen === 'settings' || partial || document.hidden || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -97,7 +97,7 @@ function Station({ token }: { token: string }) {
     >
       <header className="infl-head">
         <h1>
-          {t('inflation.title')}
+          {t('inflation.heading')}
           {view && <span>{t('inflation.station', { n: view.number })}</span>}
         </h1>
         <div className="infl-tools">

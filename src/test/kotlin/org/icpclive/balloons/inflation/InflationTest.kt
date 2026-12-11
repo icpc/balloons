@@ -12,6 +12,7 @@ import org.icpclive.balloons.event.Balloon
 import org.icpclive.balloons.event.Contest
 import org.icpclive.balloons.event.Problem
 import org.icpclive.balloons.event.State
+import org.icpclive.balloons.event.Team
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -21,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 class InflationTest {
@@ -48,7 +50,8 @@ class InflationTest {
                 balloons.add(Balloon(id, index == 0, "team$index", problem, balloons.size.seconds, takenBy = "runner", delivered = true))
             }
         }
-        return State(Contest("test", emptyList(), problems), balloons.associateBy { it.runId })
+        val teams = (0..maxOf(yellows, blues, unknown)).map { Team("team$it", it.toString(), "Team $it", "spb") }
+        return State(Contest("test", teams, problems), balloons.associateBy { it.runId })
     }
 
     private suspend fun send(
@@ -60,6 +63,40 @@ class InflationTest {
     private fun InflationView.mine() = active.single { it.station == number }
 
     private fun InflationView.row(key: String) = colors.single { it.color == key }
+
+    @Test
+    fun `only ordinary solves by spb teams enter inflation including the awaiting-color count`() =
+        runBlocking {
+            state = contest(20, 5, 5)
+            val teams =
+                state.contest.teams.filterNot { it.id == "team5" }.map { team ->
+                    val hall =
+                        when (team.id) {
+                            "team0", "team1", "team2" -> "spb"
+                            "team3" -> null
+                            "team4" -> ""
+                            else -> "other"
+                        }
+                    team.copy(hall = hall)
+                }
+            state = state.copy(contest = state.contest.copy(teams = teams))
+            val waiting = send("sync")
+            assertEquals(2, waiting.row(yellow).remaining)
+            assertEquals(2, waiting.row(blue).remaining)
+            assertEquals(2, waiting.unassigned)
+            assertEquals(2, send("resume").mine().planned)
+
+            // A feed update can move a team to a different hall while a batch is already in hand.
+            state = state.copy(contest = state.contest.copy(teams = teams.filterNot { it.hall == "spb" }))
+            val other = send("resume", second)
+            assertEquals(0, other.unassigned)
+            assertTrue(other.colors.all { it.remaining == 0 })
+            assertTrue(other.active.none { it.station == other.number })
+            assertEquals(2, send("sync").mine().planned)
+
+            state = state.copy(contest = state.contest.copy(teams = teams.map { if (it.id == "team3") it.copy(hall = "spb") else it }))
+            assertEquals(3, send("sync").unassigned)
+        }
 
     @Test
     fun `simultaneous reservations survive restart and retry without touching delivery`() =

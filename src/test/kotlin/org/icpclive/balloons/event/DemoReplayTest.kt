@@ -26,9 +26,9 @@ class DemoReplayTest {
     private val contest =
         Contest(
             "Demo",
-            listOf(Team("t1", "101", "Team 1", "A"), Team("t2", "102", "Team 2", "A")),
+            listOf(Team("t1", "101", "Team 1", "A"), Team("t2", "102", "Team 2", "spb")),
             listOf(Problem("P", "P", "Pink", "#ffc0cb")),
-            listOf(Seat("101", 1.0, 0.0, "A"), Seat("102", 2.0, 0.0, "A")),
+            listOf(Seat("101", 1.0, 0.0, "A"), Seat("102", 2.0, 0.0, "spb")),
         )
     private val sample =
         listOf(
@@ -80,7 +80,7 @@ class DemoReplayTest {
                 assertTrue(client.next().event is BalloonUpdated)
                 assertTrue(client.next().event is BalloonUpdated)
                 val id = stream.snapshot().balloons.values.single { !it.isFTS }.runId
-                assertTrue(stream.takeBatch(1, "A", user, "runner"))
+                assertTrue(stream.takeBatch(1, "spb", user, "runner"))
                 val deliveryId = assertNotNull(stream.snapshot().balloons[id]?.batchId)
                 assertTrue(stream.deliverBatch(deliveryId, user, "runner"))
                 val palette = InflationPalette.load()
@@ -110,7 +110,7 @@ class DemoReplayTest {
                 now += 600_000
                 stream.advanceReplay()
                 assertFalse(stream.processCommand(TakeBalloon(id), user))
-                assertTrue(stream.takeBatch(1, "A", user, "runner"))
+                assertTrue(stream.takeBatch(1, "spb", user, "runner"))
                 assertEquals(1, station(InflationCommand("sync")).active.single().planned)
             } finally {
                 subscription.cancel()

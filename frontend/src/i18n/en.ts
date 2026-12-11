@@ -42,6 +42,7 @@ export default {
   },
   inflation: {
     title: 'Inflation',
+    heading: 'Inflation · St Petersburg',
     station: 'Station {{n}}',
     board: 'Board',
     queue: 'Queue',
@@ -49,7 +50,7 @@ export default {
     stationSettings: 'Station settings',
     batchSize: 'Next batch size',
     skipLength: 'Defer for this many batches',
-    contestStock: 'Contest opening stock',
+    contestStock: 'St Petersburg opening stock',
     stockHint: 'Balloons already inflated before the contest. Stock is shared across stations.',
     openingStock: 'Ready before the start',
     color: 'Color',
