@@ -502,3 +502,23 @@ dialog form:last-of-type {
 .connection-status.lost {
   background-color: #ff6b6b;
 }
+
+.demo-replay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem 1rem;
+  margin-top: .8rem;
+  padding: .55rem .85rem;
+  background: #eff5f2;
+  color: #26463d;
+  border-radius: .5rem;
+  font-size: .93rem;
+  font-variant-numeric: tabular-nums;
+}
+.demo-replay button {
+  margin-inline-start: auto;
+  background: #27584b;
+  color: white;
+}
+.demo-replay button:disabled { opacity: .6; }

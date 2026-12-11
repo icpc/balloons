@@ -6,6 +6,7 @@ export interface InfoHolder {
 };
 
 export interface Info {
+  demoReplay?: boolean
   canRegister?: boolean
   login?: string
   canAccess?: boolean

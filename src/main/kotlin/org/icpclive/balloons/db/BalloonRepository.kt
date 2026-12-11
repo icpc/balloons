@@ -5,11 +5,18 @@ import kotlinx.coroutines.reactive.awaitFirstOrNull
 import kotlinx.coroutines.reactive.awaitSingle
 import kotlinx.coroutines.withContext
 import org.icpclive.balloons.db.tables.references.BALLOON
+import org.icpclive.balloons.db.tables.references.INFLATION_BATCH
+import org.icpclive.balloons.db.tables.references.INFLATION_DEFERRAL
+import org.icpclive.balloons.db.tables.references.INFLATION_GUARD
+import org.icpclive.balloons.db.tables.references.INFLATION_OBSERVATION
+import org.icpclive.balloons.db.tables.references.INFLATION_STATION
+import org.icpclive.balloons.db.tables.references.INFLATION_STOCK
 import org.icpclive.balloons.db.tables.references.VOLUNTEER
 import org.icpclive.balloons.event.Balloon
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.exception.IntegrityConstraintViolationException
+import org.jooq.impl.DSL
 import org.jooq.impl.DSL.row
 import java.sql.DriverManager
 
@@ -167,7 +174,25 @@ class BalloonRepository(
             }
         }
 
-    suspend fun truncate() {
-        jooq.truncateTable(BALLOON).awaitSingle()
+    suspend fun truncate(keepStationSettings: Boolean = false) {
+        withContext(Dispatchers.IO) {
+            DriverManager.getConnection(config.toJdbcUrl()).use { connection ->
+                DSL.using(connection).transaction { tx ->
+                    val db = tx.dsl()
+                    db.selectFrom(INFLATION_GUARD).where(INFLATION_GUARD.ID.eq(1)).forUpdate().fetchSingle()
+                    db.deleteFrom(INFLATION_OBSERVATION).execute()
+                    db.deleteFrom(INFLATION_DEFERRAL).execute()
+                    db.deleteFrom(INFLATION_BATCH).execute()
+                    if (keepStationSettings) {
+                        db.update(INFLATION_STATION).set(INFLATION_STATION.COMPLETED, 0L)
+                            .setNull(INFLATION_STATION.UNDO_ID).setNull(INFLATION_STATION.LAST_COLOR).execute()
+                    } else {
+                        db.deleteFrom(INFLATION_STATION).execute()
+                        db.deleteFrom(INFLATION_STOCK).execute()
+                    }
+                    db.deleteFrom(BALLOON).execute()
+                }
+            }
+        }
     }
 }

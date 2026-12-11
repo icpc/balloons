@@ -1,0 +1,201 @@
+package org.icpclive.balloons.inflation
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import org.icpclive.balloons.db.DatabaseConfig
+import org.icpclive.balloons.db.tables.records.InflationBatchRecord
+import org.icpclive.balloons.db.tables.records.InflationStationRecord
+import org.icpclive.balloons.event.State
+import org.jooq.DSLContext
+import org.jooq.SQLDialect
+import org.jooq.impl.DSL
+import java.sql.DriverManager
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.UUID
+import org.icpclive.balloons.db.tables.references.INFLATION_BATCH as B
+import org.icpclive.balloons.db.tables.references.INFLATION_DEFERRAL as D
+import org.icpclive.balloons.db.tables.references.INFLATION_GUARD as G
+import org.icpclive.balloons.db.tables.references.INFLATION_STATION as S
+import org.icpclive.balloons.db.tables.references.INFLATION_STOCK as K
+
+@Serializable
+data class InflationCommand(
+    val type: String,
+    val batchId: String? = null,
+    val quantity: Int? = null,
+    val color: String? = null,
+    val expected: Int? = null,
+    val batchSize: Int? = null,
+    val skipLength: Int? = null,
+)
+
+class StationConflict : RuntimeException()
+
+class InflationRepository(
+    private val config: DatabaseConfig,
+) {
+    suspend fun apply(
+        stationId: String,
+        command: InflationCommand,
+        palette: InflationPalette,
+        contest: () -> State,
+    ): InflationView =
+        withContext(Dispatchers.IO) {
+            DriverManager.getConnection(config.toJdbcUrl()).use { connection ->
+                DSL.using(connection, SQLDialect.H2).transactionResult { tx ->
+                    val db = tx.dsl()
+                    // Lock before reading ANY reservations, including when two stations are both new.
+                    db.selectFrom(G).where(G.ID.eq(1)).forUpdate().fetchSingle()
+                    val station =
+                        db.fetchOne(S, S.ID.eq(stationId)) ?: run {
+                            db.insertInto(S).set(S.ID, stationId).execute()
+                            db.fetchSingle(S, S.ID.eq(stationId))
+                        }
+                    StationSession(db, station, palette, InflationDemand(contest(), palette)).apply(command)
+                }
+            }
+        }
+}
+
+private class StationSession(
+    private val db: DSLContext,
+    private val station: InflationStationRecord,
+    private val palette: InflationPalette,
+    private val demand: InflationDemand,
+) {
+    private val number = checkNotNull(station.number)
+    private val now = OffsetDateTime.now(ZoneOffset.UTC)
+
+    private fun activeBatch(id: String?): InflationBatchRecord {
+        val batch = id?.let { db.fetchOne(B, B.ID.eq(it).and(B.STATION_ID.eq(station.id)).and(B.STATUS.eq("active"))) }
+        return batch ?: throw StationConflict()
+    }
+
+    private fun start(
+        color: String,
+        count: Int,
+    ): InflationBatch {
+        val id = UUID.randomUUID().toString()
+        db.insertInto(B)
+            .set(B.ID, id).set(B.STATION_ID, station.id)
+            .set(B.COLOR, color).set(B.PLANNED, count).set(B.STARTED_AT, now).set(B.STATUS, "active").execute()
+        station.lastColor = color
+        return InflationBatch(id, number, color, count, 0)
+    }
+
+    private fun finish(command: InflationCommand) {
+        val batch = activeBatch(command.batchId)
+        if (command.type == "skip") {
+            val after = station.completed!! + station.skipLength!!
+            db.insertInto(D, D.STATION_ID, D.COLOR, D.RESUME_AFTER).values(station.id, batch.color, after)
+                .onDuplicateKeyUpdate().set(D.RESUME_AFTER, after).execute()
+            batch.status = "skipped"
+            station.undoId = null
+        } else {
+            val count = command.quantity ?: batch.planned
+            require(count in 1..batch.planned)
+            batch.confirmed = count
+            batch.status = "done"
+            station.completed = station.completed!! + 1
+            station.undoId = batch.id
+        }
+        batch.endedAt = now
+        batch.update()
+    }
+
+    private fun undo(id: String?) {
+        if (id == null || id != station.undoId) throw StationConflict()
+        val done = db.fetchSingle(B, B.ID.eq(id).and(B.STATION_ID.eq(station.id)).and(B.STATUS.eq("done")))
+        // Release the automatically offered successor and restore just the quantity that was counted.
+        db.update(B).set(B.STATUS, "released").set(B.ENDED_AT, now)
+            .where(B.STATION_ID.eq(station.id).and(B.STATUS.eq("active"))).execute()
+        done.status = "undone"
+        done.update()
+        station.completed = station.completed!! - 1
+        station.undoId = null
+        start(done.color, done.confirmed!!)
+    }
+
+    private fun color(command: InflationCommand): String = requireNotNull(palette.key(command.color))
+
+    private fun setStock(command: InflationCommand) {
+        val key = color(command)
+        val quantity = requireNotNull(command.quantity)
+        require(quantity >= 0 && command.expected != null)
+        val previous = db.fetchOne(K, K.COLOR.eq(key))?.quantity ?: 0
+        if (previous != command.expected && previous != quantity) throw StationConflict()
+        db.insertInto(K, K.COLOR, K.QUANTITY).values(key, quantity).onDuplicateKeyUpdate().set(K.QUANTITY, quantity).execute()
+    }
+
+    fun apply(command: InflationCommand): InflationView {
+        when (command.type) {
+            "sync" -> { /* An idle, running station may receive its next batch below. */ }
+
+            "pause" -> {
+                station.paused = true
+            }
+
+            "resume" -> {
+                station.paused = false
+            }
+
+            "finish", "skip" -> {
+                finish(command)
+            }
+
+            "undo" -> {
+                undo(command.batchId)
+            }
+
+            "restore" -> {
+                db.deleteFrom(D).where(D.STATION_ID.eq(station.id).and(D.COLOR.eq(color(command)))).execute()
+            }
+
+            "stock" -> {
+                setStock(command)
+            }
+
+            "settings" -> {
+                station.batchSize = requireNotNull(command.batchSize).also { require(it > 0) }
+                station.skipLength = requireNotNull(command.skipLength).also { require(it > 0) }
+            }
+
+            else -> {
+                throw IllegalArgumentException("Unknown station operation")
+            }
+        }
+
+        val stock = db.select(K.COLOR, K.QUANTITY).from(K).fetch().associate { it.value1()!! to it.value2()!! }
+        val total = DSL.sum(B.CONFIRMED)
+        val produced =
+            db.select(B.COLOR, total).from(B).where(B.STATUS.eq("done")).groupBy(B.COLOR)
+                .fetch().associate { it.value1()!! to it.value2()!!.toLong() }
+        val deferrals =
+            db.selectFrom(D).where(D.STATION_ID.eq(station.id).and(D.RESUME_AFTER.gt(station.completed)))
+                .fetch().associate { it.color to it.resumeAfter - station.completed!! }
+        val active =
+            db.select(B.ID, S.NUMBER, B.COLOR, B.PLANNED).from(B).join(S).on(S.ID.eq(B.STATION_ID))
+                .where(B.STATUS.eq("active")).orderBy(S.NUMBER).fetch {
+                    InflationBatch(it.value1()!!, it.value2()!!, it.value3()!!, it.value4()!!, 0)
+                }.toMutableList()
+
+        fun queue() = demand.queue(stock, produced, active, deferrals, station.lastColor)
+        var colors = queue()
+        if (station.paused == false && active.none { it.station == number }) {
+            val next = colors.firstOrNull { it.remaining > 0 && it.deferredFor == 0L }
+            if (next != null) {
+                val count = minOf(station.batchSize!!, next.remaining)
+                active.add(start(next.color, count))
+                colors = queue()
+            }
+        }
+        if (station.touched()) station.update()
+        val undo =
+            station.undoId?.let {
+                db.fetchOne(B, B.ID.eq(it))
+            }?.let { InflationBatch(it.id, number, it.color, it.planned, it.confirmed!!) }
+        return InflationView(number, station.paused!!, station.batchSize!!, station.skipLength!!, colors, demand.unassigned, active, undo)
+    }
+}

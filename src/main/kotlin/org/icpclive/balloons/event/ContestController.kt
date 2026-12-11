@@ -33,6 +33,7 @@ data class UserInfo(
     val canAccess: Boolean? = null,
     val canManage: Boolean? = null,
     val language: Language,
+    val demoReplay: Boolean = false,
 )
 
 @Serializable
@@ -69,6 +70,7 @@ fun Route.contestController(
                         canAccess = volunteer.canAccess,
                         canManage = volunteer.canManage,
                         language = lang,
+                        demoReplay = eventStream.demoReplay != null && volunteer.canAccess == true,
                     ),
                 )
             }
@@ -76,6 +78,17 @@ fun Route.contestController(
     }
 
     authenticate {
+        if (eventStream.demoReplay != null) {
+            get("/api/demo-replay") {
+                if (call.principal<VolunteerPrincipal>()!!.volunteer.canAccess != true) return@get call.respond(HttpStatusCode.Forbidden)
+                call.respond(eventStream.replayStatus())
+            }
+            post("/api/demo-replay/{generation}/restart") {
+                if (call.principal<VolunteerPrincipal>()!!.volunteer.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+                val status = eventStream.restartReplay(call.parameters["generation"]!!)
+                if (status == null) call.respond(HttpStatusCode.Conflict) else call.respond(status)
+            }
+        }
         post("/api/batches") {
             val user = call.principal<VolunteerPrincipal>()!!.volunteer
             if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)

@@ -1,0 +1,214 @@
+package org.icpclive.balloons.inflation
+
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.icpclive.balloons.TestDatabase
+import org.icpclive.balloons.admin.Role
+import org.icpclive.balloons.apiTest
+import org.icpclive.balloons.db.DatabaseConfig
+import org.icpclive.balloons.event.Balloon
+import org.icpclive.balloons.event.Contest
+import org.icpclive.balloons.event.Problem
+import org.icpclive.balloons.event.State
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.sql.SQLIntegrityConstraintViolationException
+import java.util.UUID
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
+
+class InflationTest {
+    @TempDir
+    lateinit var directory: Path
+    private val palette = InflationPalette.load()
+    private val yellow = palette.key("#ffff00")!!
+    private val blue = palette.key("#0000ff")!!
+    private val first = UUID.randomUUID().toString()
+    private val second = UUID.randomUUID().toString()
+    private val database by lazy { TestDatabase(directory).module }
+    private val repo get() = database.inflationRepository
+    private var state = contest(23, 18)
+
+    private fun contest(
+        yellows: Int,
+        blues: Int,
+        unknown: Int = 0,
+    ): State {
+        val problems = listOf(Problem("A", "A", "A", "#FFFF00FF"), Problem("B", "B", "B", "#0000ff"), Problem("C", "C", "C", null))
+        val balloons = mutableListOf<Balloon>()
+        for ((problem, count) in listOf("A" to yellows, "B" to blues, "C" to unknown)) {
+            repeat(count + 1) { index ->
+                val id = "$problem$index"
+                balloons.add(Balloon(id, index == 0, "team$index", problem, balloons.size.seconds, takenBy = "runner", delivered = true))
+            }
+        }
+        return State(Contest("test", emptyList(), problems), balloons.associateBy { it.runId })
+    }
+
+    private suspend fun send(
+        type: String,
+        station: String = first,
+        batch: String? = null,
+    ) = repo.apply(station, InflationCommand(type, batchId = batch), palette) { state }
+
+    private fun InflationView.mine() = active.single { it.station == number }
+
+    private fun InflationView.row(key: String) = colors.single { it.color == key }
+
+    @Test
+    fun `simultaneous reservations survive restart and retry without touching delivery`() =
+        runBlocking {
+            val views = listOf(first, second).map { async { send("resume", it) } }.awaitAll()
+            val assigned = views.map { it.mine() }
+            assertEquals(setOf(yellow, blue), assigned.map { it.color }.toSet())
+            assertEquals(listOf(15, 15), assigned.map { it.planned })
+            val restarted = InflationRepository(DatabaseConfig(directory.resolve("h2")))
+            val current = restarted.apply(first, InflationCommand("sync"), palette) { state }
+            assertEquals(assigned[0], current.mine())
+            assertEquals(8, current.row(yellow).remaining)
+            assertEquals(3, current.row(blue).remaining)
+            assertFailsWith<StationConflict> { send("finish", second, assigned[0].id) }
+            val done = send("finish", first, assigned[0].id)
+            assertEquals(15, done.undo!!.confirmed)
+            assertFailsWith<StationConflict> { send("finish", first, assigned[0].id) }
+            val restored = send("undo", first, assigned[0].id)
+            assertEquals(assigned[0].color, restored.mine().color)
+            assertEquals(15, restored.mine().planned)
+            assertEquals(assigned[1], restored.active.single { it.station == views[1].number })
+        }
+
+    @Test
+    fun `partial completion, deferred pause, short final batch and reset`() =
+        runBlocking {
+            state = contest(15, 0)
+            val batch = send("resume").mine()
+            send("pause")
+            repo.apply(first, InflationCommand("settings", batchSize = 10, skipLength = 3), palette) { state }
+            assertEquals(batch, send("sync").mine())
+            assertFailsWith<IllegalArgumentException> { repo.apply(first, InflationCommand("finish", batch.id, 16), palette) { state } }
+            val partial = repo.apply(first, InflationCommand("finish", batch.id, 9), palette) { state }
+            assertEquals(9, partial.undo!!.confirmed)
+            assertEquals(0, partial.active.size)
+            assertEquals(6, partial.row(yellow).remaining)
+            assertEquals(6, send("resume").mine().planned)
+            database.balloonRepository.truncate()
+            val reset = send("sync")
+            assertEquals(0, reset.active.size)
+            assertNull(reset.undo)
+            assertEquals(15, reset.row(yellow).remaining)
+        }
+
+    @Test
+    fun `stock, missing colors, late assignment, FTS and fixed assignment`() =
+        runBlocking {
+            state = contest(200, 0, 6)
+            val opening = InflationCommand("stock", color = yellow, quantity = 200, expected = 0)
+            repo.apply(first, opening, palette) { state }
+            val held = send("resume")
+            assertEquals(6, held.unassigned)
+            assertEquals(0, held.active.size)
+            state = contest(201, 0, 6)
+            val one = send("sync").mine()
+            assertEquals(1, one.planned)
+            val problems = state.contest.problems.map { if (it.id == "C") it.copy(color = "#0000ffff") else it }
+            state = state.copy(contest = state.contest.copy(problems = problems))
+            val changed = send("sync")
+            assertEquals(0, changed.unassigned)
+            assertEquals(6, changed.row(blue).remaining)
+            assertEquals(one, changed.mine())
+            assertFailsWith<StationConflict> { repo.apply(second, opening.copy(quantity = 2), palette) { state } }
+            val next = send("finish", first, one.id).mine()
+            assertEquals(blue, next.color)
+            assertEquals(6, next.planned)
+        }
+
+    @Test
+    fun `skip lasts for five completed local batches including partial batches`() =
+        runBlocking {
+            state = contest(50, 40)
+            repo.apply(first, InflationCommand("settings", batchSize = 2, skipLength = 5), palette) { state }
+            val a = send("resume").mine()
+            var view = send("skip", first, a.id)
+            assertEquals(blue, view.mine().color)
+            val b = send("resume", second).mine()
+            assertEquals(yellow, b.color)
+            send("pause", second)
+            send("finish", second, b.id)
+            // Keep yellow the largest by increasing the feed while the blue batch is active.
+            state = contest(90, 40)
+            repeat(5) { step ->
+                assertEquals((5 - step).toLong(), view.row(yellow).deferredFor)
+                assertEquals(blue, view.mine().color)
+                view = repo.apply(first, InflationCommand("finish", view.mine().id, 1), palette) { state }
+            }
+            assertEquals(yellow, view.mine().color)
+            assertEquals(0L, view.row(yellow).deferredFor)
+        }
+
+    @Test
+    fun `only deferred color waits for explicit restore and ties favor station color`() =
+        runBlocking {
+            state = contest(4, 5)
+            repo.apply(first, InflationCommand("settings", batchSize = 1, skipLength = 2), palette) { state }
+            val initial = send("resume").mine()
+            assertEquals(blue, initial.color)
+            val tied = send("finish", first, initial.id).mine()
+            assertEquals(blue, tied.color)
+            state = contest(0, 5)
+            val waiting = send("skip", first, tied.id)
+            assertEquals(0, waiting.active.size)
+            assertEquals(2L, waiting.row(blue).deferredFor)
+            val restored = repo.apply(first, InflationCommand("restore", color = blue), palette) { state }.mine()
+            assertNotEquals(tied.id, restored.id)
+            assertEquals(blue, restored.color)
+        }
+
+    @Test
+    fun `camera evidence in an earlier interval never adds to production or a new batch`() =
+        runBlocking {
+            state = contest(23, 0)
+            val firstBatch = send("resume").mine()
+            val after = send("finish", batch = firstBatch.id)
+            val next = after.mine()
+            DatabaseConfig(directory.resolve("h2")).createConnection().use { connection ->
+                val sql = """insert into inflation_observation(event_id, station_id, observed_at, reported_color, batch_id)
+                    select ?, ?, started_at, ?, id from inflation_batch where id = ? and ended_at >= started_at"""
+                connection.prepareStatement(sql).use { statement ->
+                    statement.setObject(1, UUID.randomUUID())
+                    statement.setString(2, "helium-01")
+                    statement.setString(3, "желтый")
+                    statement.setString(4, firstBatch.id)
+                    assertEquals(1, statement.executeUpdate())
+                    assertFailsWith<SQLIntegrityConstraintViolationException> { statement.executeUpdate() }
+                }
+                connection.createStatement().use {
+                    it.executeUpdate(
+                        "insert into inflation_observation(event_id, station_id, observed_at) values(random_uuid(),'helium-01',current_timestamp)",
+                    )
+                }
+            }
+            val refreshed = send("sync")
+            assertEquals(next, refreshed.mine())
+            assertEquals(8, refreshed.mine().planned)
+            assertEquals(15, refreshed.undo!!.confirmed)
+        }
+
+    @Test
+    fun `HTTP station accepts approved volunteers and rejects malformed commands`() =
+        apiTest(directory) {
+            val url = "/api/inflation/$first"
+            val body = """{"type":"sync"}"""
+            assertEquals(HttpStatusCode.Unauthorized, post(url, body).status)
+            assertEquals(HttpStatusCode.Forbidden, post(url, body, db.tokenFor("pending", Role.PENDING)).status)
+            val token = db.tokenFor("operator")
+            assertEquals(HttpStatusCode.OK, post(url, body, token).status)
+            assertEquals(HttpStatusCode.BadRequest, post(url, """{"type":"settings","batchSize":0,"skipLength":5}""", token).status)
+            assertEquals(HttpStatusCode.Conflict, post(url, """{"type":"finish","batchId":"stale"}""", token).status)
+        }
+}

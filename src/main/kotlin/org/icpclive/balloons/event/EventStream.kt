@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel.Factory.UNLIMITED
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.buffer
@@ -28,8 +29,9 @@ class EventStream(
     private val balloonRepository: BalloonRepository,
     private val cds: Flow<ContestUpdate>,
     seats: List<Seat> = emptyList(),
+    val demoReplay: DemoReplay? = null,
 ) {
-    private val seats = seats.withRows()
+    private val seats = demoReplay?.contest?.seats ?: seats.withRows()
 
     // We maintain current [state] of the contest, and [eventFlow] with updates to that state.
     // When new subscriber arrives, they receive state at the time of connection, and all subsequent updates.
@@ -43,7 +45,39 @@ class EventStream(
 
     private val mutex = Mutex()
 
+    fun snapshot(): State = state
+
+    suspend fun <T> betweenDemoResets(action: suspend () -> T): T = if (demoReplay == null) action() else mutex.withLock { action() }
+
+    suspend fun restartReplay(expectedGeneration: String? = null): ReplayStatus? =
+        mutex.withLock {
+            val replay = checkNotNull(demoReplay)
+            if (expectedGeneration != null && expectedGeneration != replay.status().generation) return@withLock null
+            withContext(NonCancellable) {
+                balloonRepository.truncate(keepStationSettings = true)
+                replay.restart()
+                state = State(replay.contest, emptyMap())
+                publish(Reload)
+                replay.status()
+            }
+        }
+
+    suspend fun advanceReplay() {
+        mutex.withLock {
+            checkNotNull(demoReplay).releaseDue { publish(BalloonUpdated(it)) }
+        }
+    }
+
+    suspend fun replayStatus(): ReplayStatus = mutex.withLock { checkNotNull(demoReplay).status() }
+
     suspend fun consumeCds() {
+        if (demoReplay != null) {
+            restartReplay()
+            while (true) {
+                advanceReplay()
+                delay(250)
+            }
+        }
         cds.buffer(capacity = UNLIMITED).collect { event ->
             when (event) {
                 is RunUpdate -> {
@@ -66,7 +100,7 @@ class EventStream(
         scope.launch {
             var hasState = false
             eventFlow.collect { (state, event) ->
-                if (!hasState) {
+                if (!hasState || event == Reload) {
                     process(ClientMessage(state = state))
                     hasState = true
                 } else {
