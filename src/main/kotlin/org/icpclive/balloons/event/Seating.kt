@@ -33,10 +33,9 @@ internal fun List<Seat>.withRows(): List<Seat> {
 }
 
 // Lower ranks come first. Rows elsewhere in the hall are omitted from the map and have rank zero.
-private const val SAME_SEGMENT = -4
-private const val SAME_LINE = -3
+private const val SAME_SEGMENT = -3
 private const val FACING_SEGMENT = -2
-private const val ACROSS_AISLE = -1
+private const val ALONG_AISLE = -1
 private const val BACK_TO_BACK = 1
 
 /** Only segments on this line and its immediate neighbors need entries. */
@@ -56,7 +55,7 @@ internal fun List<Seat>.rowPriorities(): Map<Int, Map<Int, Int>> =
                 }
             for ((i, line) in segments.withIndex()) {
                 for ((row, span) in line) {
-                    val ranks = line.keys.associateWith { if (it == row) SAME_SEGMENT else SAME_LINE }.toMutableMap()
+                    val ranks = line.keys.associateWith { if (it == row) SAME_SEGMENT else ALONG_AISLE }.toMutableMap()
                     for (j in listOf(i - 1, i + 1)) {
                         val neighbor = segments.getOrNull(j) ?: continue
                         val backToBack = hasWideAisle && gaps[minOf(i, j)] <= narrowLimit
@@ -65,7 +64,7 @@ internal fun List<Seat>.rowPriorities(): Map<Int, Map<Int, Int>> =
                                 when {
                                     backToBack -> BACK_TO_BACK
                                     span.start <= opposite.endInclusive && opposite.start <= span.endInclusive -> FACING_SEGMENT
-                                    else -> ACROSS_AISLE
+                                    else -> ALONG_AISLE
                                 }
                         }
                     }
@@ -92,11 +91,19 @@ private data class Candidate(
 
 private val byTime = compareBy<Candidate>({ it.balloon.time }, { it.balloon.runId })
 
-private fun List<Candidate>.batchStart(count: Int): Candidate {
-    val perLine = groupingBy { it.seat.y }.eachCount()
+private fun List<Candidate>.batchStart(
+    count: Int,
+    rowPriorities: Map<Int, Map<Int, Int>>,
+): Candidate {
     val perSegment = groupingBy { it.seat.row }.eachCount()
+    val withFacingSegment =
+        perSegment.mapValues { (row, available) ->
+            val facing = rowPriorities[row].orEmpty().filterValues { it == FACING_SEGMENT }.keys
+            available + (facing.maxOfOrNull { perSegment[it] ?: 0 } ?: 0)
+        }
     return minWith(
-        compareByDescending<Candidate> { minOf(count, perLine.getValue(it.seat.y)) }
+        compareByDescending<Candidate> { perSegment.getValue(it.seat.row) >= count }
+            .thenByDescending { minOf(count, withFacingSegment.getValue(it.seat.row)) }
             .thenByDescending { minOf(count, perSegment.getValue(it.seat.row)) }
             .then(byTime),
     )
@@ -126,7 +133,7 @@ fun State.selectBatch(
     val chosen = mutableListOf<Balloon>()
     val seed =
         carried.ifEmpty {
-            val first = candidates.batchStart(count)
+            val first = candidates.batchStart(count, contest.rowPriorities)
             chosen.add(first.balloon)
             candidates.remove(first)
             listOf(first)

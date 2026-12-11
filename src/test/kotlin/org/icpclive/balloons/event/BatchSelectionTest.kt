@@ -55,7 +55,7 @@ class BatchSelectionTest {
             }
         val state = State(contest, runs.associateBy { it.runId })
         assertEquals(listOf("start", "end"), state.selectBatch(2, null).map { it.runId })
-        assertEquals(listOf("start", "end", "across aisle", "last", "below"), state.selectBatch(8, null).map { it.runId })
+        assertEquals(listOf("start", "end", "below", "last", "across aisle"), state.selectBatch(8, null).map { it.runId })
 
         val carried = runs.first().copy(takenBy = "alice", batchId = "batch")
         val inProgress = state.copy(balloons = state.balloons + (carried.runId to carried))
@@ -88,5 +88,19 @@ class BatchSelectionTest {
 
         val noFacingRuns = exampleQueue(listOf("510", "610", "310"))
         assertEquals(listOf("510", "310", "610"), noFacingRuns.selectBatch(3, null).map { it.teamId })
+    }
+
+    @Test
+    fun `start on facing segments if a single segment cannot fill the batch`() {
+        val queue = exampleQueue(listOf("129", "119", "118", "117", "320", "321", "220", "221"))
+        assertEquals(listOf("320", "321", "220", "221"), queue.selectBatch(4, null).map { it.teamId })
+    }
+
+    @Test
+    fun `finish the segment then cross the horizontal aisle before the vertical aisle`() {
+        val queue = exampleQueue(listOf("329", "319", "429", "229", "328"))
+        val carried = queue.balloons.getValue("run0").copy(takenBy = "alice", batchId = "batch")
+        val inProgress = queue.copy(balloons = queue.balloons + (carried.runId to carried))
+        assertEquals(listOf("328", "229"), inProgress.selectBatch(2, null, listOf(carried)).map { it.teamId })
     }
 }
