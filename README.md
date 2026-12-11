@@ -21,6 +21,11 @@ need to:
   * if you run distributed contest (or just have many rooms in the same building),
     you’ll be able to filter teams by their hall
 
+For a single live HTTP CLICS feed, Balloons checks the contest’s `problems` and `awards` endpoints every five seconds.
+The RGB colors apply to both the queue and the FTS section. A first solve reported by the feed becomes available once
+CDS publishes the corresponding `first-to-solve-<problem-id>` award. If the winner’s solve is missing from the feed,
+Balloons looks up the accepted submission in the same contest. Failed requests are retried.
+
 ## Launch
 
 When using ZIP release, you can use provided scripts:
