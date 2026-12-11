@@ -1,6 +1,7 @@
 package org.icpclive.balloons.event
 
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
 
@@ -54,10 +55,38 @@ class BatchSelectionTest {
             }
         val state = State(contest, runs.associateBy { it.runId })
         assertEquals(listOf("start", "end"), state.selectBatch(2, null).map { it.runId })
-        assertEquals(listOf("start", "end", "below", "last", "across aisle"), state.selectBatch(8, null).map { it.runId })
+        assertEquals(listOf("start", "end", "across aisle", "last", "below"), state.selectBatch(8, null).map { it.runId })
 
         val carried = runs.first().copy(takenBy = "alice", batchId = "batch")
         val inProgress = state.copy(balloons = state.balloons + (carried.runId to carried))
         assertEquals(listOf("end"), inProgress.selectBatch(1, null, listOf(carried)).map { it.runId })
+    }
+
+    private fun exampleQueue(places: List<String>): State {
+        val seats = loadSeating(Path.of("release-archive/examples/seating.json")).withRows()
+        val teams = seats.map { Team(it.place, it.place, it.place, it.hall) }
+        val balloons = places.mapIndexed { i, place -> Balloon("run$i", false, place, "A", i.minutes) }
+        return State(Contest("Finals", teams, emptyList(), seats), balloons.associateBy { it.runId })
+    }
+
+    @Test
+    fun `start on a segment that can fill the batch even if the oldest run is elsewhere`() {
+        val places = (100..104).map(Int::toString) + (110..119).map(Int::toString)
+        val queue = exampleQueue(places)
+        assertEquals((110..116).map(Int::toString), queue.selectBatch(7, null).map { it.teamId })
+        assertEquals((100..104).map(Int::toString), queue.selectBatch(5, null).map { it.teamId })
+        assertEquals((110..119).map(Int::toString) + "104", queue.selectBatch(11, null).map { it.teamId })
+    }
+
+    @Test
+    fun `prefer the facing segment across the open aisle and leave back-to-back tables for last`() {
+        // 510/610 are back to back. 410 faces 510, 420 faces a different segment across the same aisle.
+        val queue = exampleQueue(listOf("510", "610", "420", "310", "419"))
+        val carried = queue.balloons.getValue("run0").copy(takenBy = "alice", batchId = "batch")
+        val inProgress = queue.copy(balloons = queue.balloons + (carried.runId to carried))
+        assertEquals(listOf("419", "420"), inProgress.selectBatch(2, null, listOf(carried)).map { it.teamId })
+
+        val noFacingRuns = exampleQueue(listOf("510", "610", "310"))
+        assertEquals(listOf("510", "310", "610"), noFacingRuns.selectBatch(3, null).map { it.teamId })
     }
 }

@@ -13,6 +13,7 @@ export const problemsSlice = createSlice({
   reducers: {
     setContest: (state, action: PayloadAction<Contest>) => {
       state.seats = action.payload.seats;
+      state.rowPriorities = action.payload.rowPriorities;
       state.name = action.payload.name;
       state.teams = action.payload.teams;
       state.problems = action.payload.problems;

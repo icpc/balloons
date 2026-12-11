@@ -10,6 +10,8 @@ data class Contest(
     val problems: List<Problem>,
     val seats: List<Seat> = emptyList(),
 ) {
+    val rowPriorities = seats.rowPriorities()
+
     constructor(contestInfo: ContestInfo) : this(
         name = contestInfo.name,
         teams = contestInfo.teams.values.filter { !it.isHidden }.map(::Team).sortedBy { it.displayName },

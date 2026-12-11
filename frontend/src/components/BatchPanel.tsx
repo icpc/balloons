@@ -17,12 +17,16 @@ interface Stop {
   balloons: Balloon[]
 }
 
-function orderedStops(stops: Stop[]) {
+function orderedStops(stops: Stop[], rowPriorities: Contest['rowPriorities']) {
   const remaining = [...stops]; // The store keeps balloons in submission order.
   const route: Stop[] = [];
   while (remaining.length) {
     const last = route[route.length - 1]?.seat;
-    const rowChange = (stop: Stop) => Number(last !== undefined && last.row !== stop.seat?.row);
+    const rank = (stop: Stop) => {
+      if (!last) return 0;
+      if (!stop.seat || last.hall !== stop.hall) return Infinity;
+      return rowPriorities?.[last.row]?.[stop.seat.row] ?? 0;
+    };
     const distance = (stop: Stop) => last && stop.seat && last.hall === stop.hall
       ? Math.hypot(last.x - stop.seat.x, last.y - stop.seat.y)
       : Infinity;
@@ -30,8 +34,7 @@ function orderedStops(stops: Stop[]) {
     for (let i = 1; i < remaining.length; i++) {
       const candidate = remaining[i];
       const best = remaining[nearest];
-      const rowDifference = rowChange(candidate) - rowChange(best);
-      if (rowDifference < 0 || (rowDifference === 0 && distance(candidate) < distance(best))) nearest = i;
+      if (rank(candidate) < rank(best) || (rank(candidate) === rank(best) && distance(candidate) < distance(best))) nearest = i;
     }
     route.push(...remaining.splice(nearest, 1));
   }
@@ -80,7 +83,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
     stop.balloons.push(balloon);
     groups.set(key, stop);
   }
-  const stops = orderedStops([...groups.values()]);
+  const stops = orderedStops([...groups.values()], contest.rowPriorities);
   const keyFor = (stop: Stop) => JSON.stringify([stop.hall, stop.place]);
   const selected = stops.find(s => s.seat && keyFor(s) === focus);
   const routeHalls = stops.length ? [...new Set(stops.map(s => s.hall))] : [nextHall];

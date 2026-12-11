@@ -32,6 +32,49 @@ internal fun List<Seat>.withRows(): List<Seat> {
     }
 }
 
+// Lower ranks come first. Rows elsewhere in the hall are omitted from the map and have rank zero.
+private const val SAME_SEGMENT = -4
+private const val SAME_LINE = -3
+private const val FACING_SEGMENT = -2
+private const val ACROSS_AISLE = -1
+private const val BACK_TO_BACK = 1
+
+/** Only segments on this line and its immediate neighbors need entries. */
+internal fun List<Seat>.rowPriorities(): Map<Int, Map<Int, Int>> =
+    buildMap {
+        for (hall in groupBy { it.hall }.values) {
+            val lines = hall.groupBy { it.y }.toSortedMap()
+            val heights = lines.keys.toList()
+            val gaps = heights.zipWithNext { a, b -> b - a }
+            val narrowLimit = (gaps.minOrNull() ?: 0.0) * 1.5
+            val hasWideAisle = gaps.any { it > narrowLimit }
+            val segments =
+                lines.values.map { line ->
+                    line.filter { it.row != null }.groupBy { it.row!! }.mapValues { (_, tables) ->
+                        tables.minOf { it.x }..tables.maxOf { it.x }
+                    }
+                }
+            for ((i, line) in segments.withIndex()) {
+                for ((row, span) in line) {
+                    val ranks = line.keys.associateWith { if (it == row) SAME_SEGMENT else SAME_LINE }.toMutableMap()
+                    for (j in listOf(i - 1, i + 1)) {
+                        val neighbor = segments.getOrNull(j) ?: continue
+                        val backToBack = hasWideAisle && gaps[minOf(i, j)] <= narrowLimit
+                        for ((other, opposite) in neighbor) {
+                            ranks[other] =
+                                when {
+                                    backToBack -> BACK_TO_BACK
+                                    span.start <= opposite.endInclusive && opposite.start <= span.endInclusive -> FACING_SEGMENT
+                                    else -> ACROSS_AISLE
+                                }
+                        }
+                    }
+                    put(row, ranks)
+                }
+            }
+        }
+    }
+
 fun loadSeating(path: Path): List<Seat> {
     if (path.notExists()) return emptyList()
     val seats = Json.decodeFromString<List<Seat>>(path.readText())
@@ -46,6 +89,18 @@ private data class Candidate(
     val seat: Seat,
     val color: String,
 )
+
+private val byTime = compareBy<Candidate>({ it.balloon.time }, { it.balloon.runId })
+
+private fun List<Candidate>.batchStart(count: Int): Candidate {
+    val perLine = groupingBy { it.seat.y }.eachCount()
+    val perSegment = groupingBy { it.seat.row }.eachCount()
+    return minWith(
+        compareByDescending<Candidate> { minOf(count, perLine.getValue(it.seat.y)) }
+            .thenByDescending { minOf(count, perSegment.getValue(it.seat.row)) }
+            .then(byTime),
+    )
+}
 
 fun State.selectBatch(
     count: Int,
@@ -65,13 +120,13 @@ fun State.selectBatch(
     }
 
     val candidates = balloons.values.filter { !it.isFTS && !it.delivered && it.takenBy == null }.mapNotNull(::mapped).toMutableList()
-    val byTime = compareBy<Candidate>({ it.balloon.time }, { it.balloon.runId })
-    val first = candidates.minWithOrNull(byTime) ?: return emptyList()
-    candidates.removeAll { it.seat.hall != first.seat.hall }
-    val carried = active.mapNotNull(::mapped).filter { it.seat.hall == first.seat.hall }
+    val oldest = candidates.minWithOrNull(byTime) ?: return emptyList()
+    candidates.removeAll { it.seat.hall != oldest.seat.hall }
+    val carried = active.mapNotNull(::mapped).filter { it.seat.hall == oldest.seat.hall }
     val chosen = mutableListOf<Balloon>()
     val seed =
         carried.ifEmpty {
+            val first = candidates.batchStart(count)
             chosen.add(first.balloon)
             candidates.remove(first)
             listOf(first)
@@ -81,9 +136,10 @@ fun State.selectBatch(
     val seedSeats = seed.map { it.seat }.distinct()
     val distances = candidates.map { it.seat }.distinct().associateWith { seat -> seedSeats.maxOf { it.distanceTo(seat) } }.toMutableMap()
     while (chosen.size < count && candidates.isNotEmpty()) {
+        val ranks = contest.rowPriorities[currentRow].orEmpty()
         val next =
             candidates.minWith(
-                compareBy<Candidate> { it.seat.row != currentRow }
+                compareBy<Candidate> { ranks[it.seat.row] ?: 0 }
                     .thenBy { distances.getValue(it.seat) }
                     .thenByDescending { colorCounts[it.color] ?: 0 }
                     .then(byTime),

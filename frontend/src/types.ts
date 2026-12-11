@@ -57,6 +57,7 @@ export interface Seat {
 
 export interface Contest {
   seats?: Seat[]
+  rowPriorities?: Record<number, Record<number, number>>
   name: string
   teams: Team[]
   problems: Problem[]
