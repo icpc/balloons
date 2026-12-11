@@ -147,7 +147,9 @@ Put `seating.json` next to `settings.json`. Each entry describes a table. Use th
 ]
 ```
 
-Assign teams to tables with the existing `place` column in `custom-fields.csv`. If using halls, add the matching `hall` string to both the CSV row and the seat. A table can appear on the map without an assigned team. The example layout in `release-archive/examples/seating.json` has 196 tables. Restart the server after changing coordinates.
+Assign teams to tables with the existing `place` column in `custom-fields.csv`. If using halls, add the matching `hall` string to both the CSV row and the seat. A table can appear on the map without an assigned team.
+
+For Saint Petersburg, copy `release-archive/examples/seating.json` into the contest config directory and use `spb` in the teams’ `hall` column. The layout follows the DAA floor plan, with 196 tables in eight rows. Restart the server after changing coordinates.
 
 On the queue page, available first-to-solve (FTS) balloons have a separate collapsible list. Volunteers claim and deliver them individually. The regular queue and batch picker exclude FTS balloons.
 
