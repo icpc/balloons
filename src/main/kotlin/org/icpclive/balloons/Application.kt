@@ -14,6 +14,7 @@ import org.icpclive.balloons.db.databaseModule
 import org.icpclive.balloons.event.DemoReplay
 import org.icpclive.balloons.event.EventStream
 import org.icpclive.balloons.event.loadSeating
+import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.balloons.inflation.InflationPalette
 import org.icpclive.balloons.tools.H2Shell
 import org.icpclive.balloons.tools.ResetContest
@@ -56,6 +57,7 @@ object Application : CliktCommand("balloons") {
             }
 
         val palette = InflationPalette.load(cdsSettings.configDirectory.resolve("inflation-colors.json"))
+        val inflationAccess = InflationAccess.load(cdsSettings.configDirectory)
         embeddedServer(
             Netty,
             configure = {
@@ -64,7 +66,7 @@ object Application : CliktCommand("balloons") {
                 runningLimit = parallelism * 16
             },
         ) {
-            balloonsModule(database, eventStream, balloonSettings.lang, balloonSettings.disableRegistration, palette)
+            balloonsModule(database, eventStream, balloonSettings.lang, balloonSettings.disableRegistration, inflationAccess, palette)
         }.start(wait = true)
     }
 }

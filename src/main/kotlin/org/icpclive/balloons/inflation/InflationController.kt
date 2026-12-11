@@ -16,11 +16,12 @@ fun Route.inflationController(
     repository: InflationRepository,
     stream: EventStream,
     palette: InflationPalette,
+    access: InflationAccess,
 ) {
     authenticate {
         post("/api/inflation/{station}") {
             val user = call.principal<VolunteerPrincipal>()!!.volunteer
-            if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+            if (!access.allows(user)) return@post call.respond(HttpStatusCode.Forbidden)
             try {
                 val station = UUID.fromString(call.parameters["station"]).toString()
                 val command = call.receive<InflationCommand>()

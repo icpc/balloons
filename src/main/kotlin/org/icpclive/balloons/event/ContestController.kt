@@ -22,6 +22,7 @@ import kotlinx.serialization.json.Json
 import org.icpclive.balloons.Language
 import org.icpclive.balloons.auth.VolunteerPrincipal
 import org.icpclive.balloons.auth.WebSocketAuthenticator
+import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.cds.util.getLogger
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
@@ -32,6 +33,7 @@ data class UserInfo(
     val login: String? = null,
     val canAccess: Boolean? = null,
     val canManage: Boolean? = null,
+    val canInflate: Boolean = false,
     val language: Language,
     val demoReplay: Boolean = false,
 )
@@ -55,6 +57,7 @@ fun Route.contestController(
     webSocketAuthenticator: WebSocketAuthenticator,
     lang: Language,
     disableRegistration: Boolean,
+    inflationAccess: InflationAccess,
 ) {
     authenticate(optional = true) {
         get("/api/info") {
@@ -69,6 +72,7 @@ fun Route.contestController(
                         login = volunteer.login,
                         canAccess = volunteer.canAccess,
                         canManage = volunteer.canManage,
+                        canInflate = inflationAccess.allows(volunteer),
                         language = lang,
                         demoReplay = eventStream.demoReplay != null && volunteer.canAccess == true,
                     ),

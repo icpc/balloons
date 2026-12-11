@@ -165,7 +165,13 @@ The volunteer sees stops in visiting order, starting at the oldest submission an
 
 ## Inflation station
 
-Open **Inflation** (`/inflation`) as an approved volunteer. Each browser profile remembers one numbered station across reloads and changes of operator. Use separate devices or profiles for independent stations. A new station starts paused. Enter the St Petersburg opening stock by physical color in **Settings**, then press **Resume**.
+Set `operatorLogin` in `inflation.json` in the config directory passed to `-c`, then restart the server. Only the approved account with that exact login can see the **Inflation** tab, open `/inflation`, and use the station API. A missing file or an empty login disables station access. The demo uses this configuration:
+
+```json
+{ "operatorLogin": "operator" }
+```
+
+Sign in with that account on each station. Each browser profile remembers its own numbered station across reloads. A new station starts paused. Enter the St Petersburg opening stock by physical color in **Settings**, then press **Resume**.
 
 The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from ordinary solves of that color by teams whose `hall` is `spb` in `custom-fields.csv`. The same hall rule applies to the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
 
@@ -181,4 +187,4 @@ The [included demo](release-archive/examples/inflation-replay/replay.json) repla
 
 Run `java -jar balloons.jar -c PATH --demo-replay` to replay the timestamped solves from `PATH/replay.json`. The file uses the same JSON shape as the initial authenticated `/api/balloons` WebSocket snapshot, including contest problems, teams, seats and balloons. Each team's `displayName` and `hall` locate its table. The server scales the original contest times so the last solution arrives at 10:00. All connected delivery and inflation stations share the same clock.
 
-The demo bar shows elapsed time and the number of released solves. **Restart replay** starts the clock at zero for everyone and clears assignments, delivery marks and confirmed inflation from the prior run. Station identities, settings, pause state, opening stock and volunteer accounts persist. Each new server launch also starts a fresh run. Replay uses a separate `h2-replay` database. For a new demo, create a volunteer in it with `java -jar balloons.jar -c PATH --demo-replay volunteer create LOGIN PASSWORD`.
+The demo bar shows elapsed time and the number of released solves. **Restart replay** starts the clock at zero for everyone and clears assignments, delivery marks and confirmed inflation from the prior run. Station identities, settings, pause state, opening stock and volunteer accounts persist. Each new server launch also starts a fresh run. Replay uses a separate `h2-replay` database. For a new demo, create the configured operator in it with `java -jar balloons.jar -c PATH --demo-replay volunteer create operator PASSWORD`.

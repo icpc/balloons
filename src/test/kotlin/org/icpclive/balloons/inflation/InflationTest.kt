@@ -13,11 +13,14 @@ import org.icpclive.balloons.event.Contest
 import org.icpclive.balloons.event.Problem
 import org.icpclive.balloons.event.State
 import org.icpclive.balloons.event.Team
+import org.icpclive.balloons.json
+import org.icpclive.balloons.text
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.sql.SQLIntegrityConstraintViolationException
 import java.util.UUID
+import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
@@ -237,15 +240,37 @@ class InflationTest {
         }
 
     @Test
-    fun `HTTP station accepts approved volunteers and rejects malformed commands`() =
+    fun `without a configured operator inflation is disabled`() =
+        apiTest(directory) {
+            val token = db.tokenFor("operator")
+            assertEquals("false", get("/api/info", token).json()["canInflate"].text)
+            assertEquals(HttpStatusCode.Forbidden, post("/api/inflation/$first", """{"type":"sync"}""", token).status)
+        }
+
+    @Test
+    fun `only the configured and approved login can use the station`() {
+        directory.resolve("inflation.json").writeText("""{"operatorLogin":"station-user"}""")
         apiTest(directory) {
             val url = "/api/inflation/$first"
             val body = """{"type":"sync"}"""
+            assertEquals("false", get("/api/info").json()["canInflate"].text)
             assertEquals(HttpStatusCode.Unauthorized, post(url, body).status)
-            assertEquals(HttpStatusCode.Forbidden, post(url, body, db.tokenFor("pending", Role.PENDING)).status)
-            val token = db.tokenFor("operator")
+            for (other in listOf(db.tokenFor("operator"), db.tokenFor("Station-user", Role.MANAGER))) {
+                val info = get("/api/info", other).json()
+                assertEquals("true", info["canAccess"].text)
+                assertEquals("false", info["canInflate"].text)
+                assertEquals(HttpStatusCode.Forbidden, post(url, body, other).status)
+                assertEquals(HttpStatusCode.Forbidden, post(url, """{"type":"resume"}""", other).status)
+            }
+            val id = db.addVolunteer("station-user", Role.PENDING)
+            val token = db.token(id)
+            assertEquals("false", get("/api/info", token).json()["canInflate"].text)
+            assertEquals(HttpStatusCode.Forbidden, post(url, body, token).status)
+            db.module.volunteerRepository.updateFlags(id, canAccess = true)
+            assertEquals("true", get("/api/info", token).json()["canInflate"].text)
             assertEquals(HttpStatusCode.OK, post(url, body, token).status)
             assertEquals(HttpStatusCode.BadRequest, post(url, """{"type":"settings","batchSize":0,"skipLength":5}""", token).status)
             assertEquals(HttpStatusCode.Conflict, post(url, """{"type":"finish","batchId":"stale"}""", token).status)
         }
+    }
 }

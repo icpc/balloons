@@ -34,6 +34,7 @@ import org.icpclive.balloons.db.DatabaseConfig
 import org.icpclive.balloons.db.databaseModule
 import org.icpclive.balloons.event.ClientMessage
 import org.icpclive.balloons.event.EventStream
+import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.cds.ContestUpdate
 import org.icpclive.cds.InfoUpdate
 import org.icpclive.cds.RunUpdate
@@ -234,7 +235,13 @@ fun apiTest(
     val db = TestDatabase(directory)
     val cds = FakeCds()
     application {
-        balloonsModule(db.module, EventStream(db.module.balloonRepository, cds.flow), Language.EN, disableRegistration)
+        balloonsModule(
+            db.module,
+            EventStream(db.module.balloonRepository, cds.flow),
+            Language.EN,
+            disableRegistration,
+            InflationAccess.load(directory),
+        )
     }
     Api(createClient { install(WebSockets) }, db, cds).block()
 }

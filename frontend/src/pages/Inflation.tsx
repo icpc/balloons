@@ -233,6 +233,6 @@ function Station({ token }: { token: string }) {
 export default function Inflation({ infoHolder }: { infoHolder: InfoHolder }) {
   const { t } = useTranslation();
   if (!infoHolder.token || !infoHolder.info.login) return <Navigate to="/login" replace state={{ returnTo: '/inflation' }} />;
-  if (!infoHolder.info.canAccess) return <GlobalError title={t('errors.noAccess')} message={t('errors.contactAdmin')} />;
+  if (!infoHolder.info.canInflate) return <GlobalError title={t('errors.noAccess')} message={t('errors.contactAdmin')} />;
   return <Station key={infoHolder.token} token={infoHolder.token} />;
 }

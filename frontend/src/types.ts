@@ -10,6 +10,7 @@ export interface Info {
   canRegister?: boolean
   login?: string
   canAccess?: boolean
+  canInflate?: boolean
   canManage?: boolean
   status: string
   language: 'RU' | 'EN'

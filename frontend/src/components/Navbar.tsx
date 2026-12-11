@@ -33,7 +33,7 @@ const Navbar = ({ infoHolder }: { infoHolder: InfoHolder }) => {
                 <>
                   {['/', '/delivered', '/standings'].includes(location.pathname) && <HallSelector />}
                   <NavLink to="/">{t('navigation.queue')}</NavLink>
-                  <NavLink to="/inflation">{t('inflation.title')}</NavLink>
+                  {infoHolder.info.canInflate && <NavLink to="/inflation">{t('inflation.title')}</NavLink>}
                   <NavLink to="/delivered">{t('navigation.delivered')}</NavLink>
                   <NavLink to="/standings">{t('navigation.standings')}</NavLink>
                   <NavLink to="/volunteers">{t('navigation.volunteers')}</NavLink>

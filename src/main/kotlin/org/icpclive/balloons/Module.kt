@@ -33,6 +33,7 @@ import org.icpclive.balloons.auth.installJwt
 import org.icpclive.balloons.db.DatabaseModule
 import org.icpclive.balloons.event.EventStream
 import org.icpclive.balloons.event.contestController
+import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.balloons.inflation.InflationPalette
 import org.icpclive.balloons.inflation.inflationController
 import kotlin.time.Duration.Companion.days
@@ -43,6 +44,7 @@ fun Application.balloonsModule(
     eventStream: EventStream,
     lang: Language,
     disableRegistration: Boolean,
+    inflationAccess: InflationAccess,
     palette: InflationPalette = InflationPalette.load(),
 ) {
     val (_, secretKeyRepository, volunteerRepository) = database
@@ -87,10 +89,10 @@ fun Application.balloonsModule(
     launch { eventStream.consumeCds() }
 
     routing {
-        inflationController(database.inflationRepository, eventStream, palette)
+        inflationController(database.inflationRepository, eventStream, palette, inflationAccess)
         adminController(volunteerRepository)
         authController(secretKeyRepository, volunteerRepository, disableRegistration)
-        contestController(eventStream, webSocketAuthenticator, lang, disableRegistration)
+        contestController(eventStream, webSocketAuthenticator, lang, disableRegistration, inflationAccess)
         route("/") {
             install(CachingHeaders) {
                 options { call, _ ->
