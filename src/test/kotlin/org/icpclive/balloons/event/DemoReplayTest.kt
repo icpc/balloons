@@ -98,6 +98,7 @@ class DemoReplayTest {
                 val deliveryId = assertNotNull(stream.snapshot().balloons[id]?.batchId)
                 assertTrue(stream.deliverBatch(deliveryId, user, "runner"))
                 station(InflationCommand("settings", batchSize = 20, skipLength = 7))
+                assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t2", "#ffc0cb", "runner"))
 
                 val fresh = assertNotNull(stream.restartReplay(initial.generation))
                 assertNotEquals(initial.generation, fresh.generation)
@@ -105,6 +106,8 @@ class DemoReplayTest {
                 assertNull(stream.restartReplay(initial.generation))
                 while (client.next().state == null) { /* Drain the delivery updates before the reset snapshot. */ }
                 assertTrue(stream.snapshot().balloons.isEmpty())
+                assertTrue(stream.snapshot().duplicates.isEmpty())
+                assertTrue(db.module.balloonRepository.duplicateReports().isEmpty())
                 val empty = station(InflationCommand("sync"))
                 assertEquals(done.number, empty.number)
                 assertFalse(empty.paused)

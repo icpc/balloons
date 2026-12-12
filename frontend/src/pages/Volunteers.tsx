@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { RootState } from '../store/store';
 import { InfoHolder, Role, Volunteer } from '../types';
 import backendUrls from '../util/backendUrls';
+import Modal from '../components/Modal';
 import { GlobalError } from '../components/GlobalError';
 
 // Also the order of sections when sorting by role
@@ -67,26 +68,6 @@ const RatingView = () => {
         ))}
       </tbody>
     </table>
-  );
-};
-
-const Modal = ({ title, onClose, children }: { title: string, onClose: () => void, children: ReactNode }) => {
-  const { t } = useTranslation();
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    if (!ref.current?.open) ref.current?.showModal();
-  }, []);
-
-  return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dialog-body">
-        <h2>{title}</h2>
-        {children}
-        {/* Last in DOM so that the first field gets the initial focus */}
-        <button type="button" className="dialog-close" aria-label={t('common.close')} onClick={onClose}>×</button>
-      </div>
-    </dialog>
   );
 };
 

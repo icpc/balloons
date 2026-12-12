@@ -180,6 +180,10 @@ For Saint Petersburg, copy `release-archive/examples/seating.json` into the cont
 
 On the queue page, available first-to-solve (FTS) balloons have a separate collapsible list. Volunteers claim and deliver them individually. The regular queue and batch picker exclude FTS balloons.
 
+To report an extra balloon, press **Duplicate** next to the contest name, enter the table number shown in the queue, choose the balloon color and press **Send report**. If several teams share a number, select the team by hall and name. The **Duplicates** list updates live and follows the hall filter. Reports leave deliveries, batch selection and stock unchanged.
+
+Only one report per team and physical color can be open at a time. Managers can press **Resolve** to remove a report from the list. Open reports survive a server restart in a live contest. Resetting the contest or restarting a demo replay clears them.
+
 Admins can press **Done** beside a balloon in **In progress** to confirm delivery on behalf of its carrier. The volunteer keeps credit for the delivery. Other balloons in the same batch stay on the route.
 
 **All halls** shows the individual queue and your existing deliveries. The map and batch picker appear only after you choose a hall with a seating plan. Both availability and automatic pickup require a specific hall on the server. A route can only be extended automatically within its original hall. Switch back to that hall for bulk actions. Individual delivery and return remain available across filters.

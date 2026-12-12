@@ -349,6 +349,43 @@ class EventStreamTest {
         }
 
     @Test
+    fun `duplicate picker follows CDS color corrections while reports keep their physical color`() =
+        streamTest {
+            val messages = startedInbox()
+            stream.updateColors(mapOf("B" to "#123456"))
+            val updated = (messages.next().event as ContestUpdated).contest
+            assertEquals(listOf("B"), updated.balloonColors.single { it.hex == "#123456" }.problems)
+            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t1", "#123456", "alice"))
+            stream.updateColors(mapOf("B" to "#fe0000"))
+            val current = snapshot()
+            assertEquals(listOf("A", "B"), current.contest.balloonColors.single { it.hex == "#94161b" }.problems)
+            assertEquals("#123456", current.duplicates.single().color)
+            assertEquals(EventStream.ReportResult.INVALID, stream.reportDuplicate("t2", "#123456", "alice"))
+        }
+
+    @Test
+    fun `concurrent reports share one entry per team and physical color until reset`() =
+        streamTest {
+            startedInbox()
+            val results =
+                coroutineScope {
+                    listOf("#ff0000", "#94161b").map { color ->
+                        async { stream.reportDuplicate("t1", color, "runner") }
+                    }.awaitAll()
+                }
+            assertEquals(setOf(EventStream.ReportResult.CREATED, EventStream.ReportResult.ALREADY_OPEN), results.toSet())
+            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t1", "#0000ff", "runner"))
+            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t2", "#ff0000", "runner"))
+            val reports = snapshot().duplicates
+            assertEquals(3, reports.size)
+            val restarted = Fixture(db, scope)
+            restarted.startedInbox()
+            assertEquals(reports, restarted.snapshot().duplicates)
+            db.module.balloonRepository.truncate()
+            assertTrue(db.module.balloonRepository.duplicateReports().isEmpty())
+        }
+
+    @Test
     fun `subscriber first receives the state with the contest`() =
         streamTest {
             val inbox = inbox()
