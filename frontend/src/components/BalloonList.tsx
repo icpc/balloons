@@ -21,7 +21,17 @@ const BalloonRow = memo(({ balloon, problem, team, actions }: {
     {balloon.isFTS ? <span className="fts">★</span> : <span></span>}
     <span className="team-place">{team?.displayName ?? balloon.teamId}</span>
     <div className="actions">{actions(balloon)}</div>
-    <span className="team-name">{team?.fullName ?? balloon.teamId}</span>
+    <span className="team-name">
+      {team?.hall && (
+        <strong>
+          {team.hall}
+          {' '}
+          ·
+          {' '}
+        </strong>
+      )}
+      {team?.fullName ?? balloon.teamId}
+    </span>
   </div>
 ));
 BalloonRow.displayName = 'BalloonRow';

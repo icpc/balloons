@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
-import { Balloon, Contest, InfoHolder, Seat, Team } from '../types';
+import { Balloon, Contest, InfoHolder, Seat } from '../types';
 import { RootState } from '../store/store';
 import { useContestMaps } from '../hooks/useContestMaps';
 import { useBatchAvailability } from '../hooks/useBatchAvailability';
@@ -42,33 +42,26 @@ function orderedStops(stops: Stop[], rowPriorities: Contest['rowPriorities']) {
   return route;
 }
 
-export default function BatchPanel({ contest, infoHolder }: { contest: Contest, infoHolder: InfoHolder }) {
+export default function BatchPanel({ contest, hall, infoHolder }: { contest: Contest, hall: string, infoHolder: InfoHolder }) {
   const { t } = useTranslation();
   const ws = useWebSocket();
   const balloons = useSelector((s: RootState) => s.balloons.items);
-  const hall = useSelector((s: RootState) => s.hall.selectedHall);
   const { teamMap, problemsMap } = useContestMaps(contest);
   const [quantity, setQuantity] = useState('5');
   const [focus, setFocus] = useState<string | null>(null);
-  const [zoomedHall, setZoomedHall] = useState<string | null>();
+  const [zoomed, setZoomed] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [message, setMessage] = useState('');
   const active = balloons.filter(b => !b.isFTS && b.batchId && !b.delivered && b.takenBy === infoHolder.info.login);
   const batchId = active[0]?.batchId;
   const mine = active.filter(b => b.batchId === batchId);
-  const seats = contest.seats ?? [];
+  const seats = contest.seats?.filter(seat => seat.hall === hall) ?? [];
+  const canPick = !!hall.trim() && seats.length > 0 && active.every(b => teamMap[b.teamId]?.hall === hall);
+  const { availability, refresh } = useBatchAvailability(infoHolder.token, canPick ? hall : null);
+  if (!canPick) return null;
 
-  const byHall = new Map<string | null, Map<string, Seat>>();
-  for (const seat of seats) {
-    if (!byHall.has(seat.hall)) byHall.set(seat.hall, new Map());
-    byHall.get(seat.hall)!.set(seat.place, seat);
-  }
-  const hasSeating = hall === null ? byHall.size > 0 : byHall.has(hall);
-  const { availability, refresh } = useBatchAvailability(batchId || hasSeating ? infoHolder.token : null, hall);
-  if (!batchId && !hasSeating) return null;
-
-  const seatFor = (team?: Team) => team && byHall.get(team.hall)?.get(team.displayName);
+  const seatByPlace = new Map(seats.map(seat => [seat.place, seat]));
   const available = availability?.count ?? 0;
   const availabilityLabel = availability === undefined
     ? t('common.loading')
@@ -81,7 +74,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
     const team = teamMap[balloon.teamId] ?? { id: balloon.teamId, displayName: balloon.teamId, hall: null, fullName: '' };
     const key = JSON.stringify([team.hall, team.displayName]);
     const stop: Stop = groups.get(key) ?? {
-      place: team.displayName, hall: team.hall, teamNames: new Set<string>(), seat: seatFor(team), balloons: [],
+      place: team.displayName, hall: team.hall, teamNames: new Set<string>(), seat: seatByPlace.get(team.displayName), balloons: [],
     };
     stop.teamNames.add(team.fullName);
     stop.balloons.push(balloon);
@@ -90,7 +83,14 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
   const stops = orderedStops([...groups.values()], contest.rowPriorities);
   const keyFor = (stop: Stop) => JSON.stringify([stop.hall, stop.place]);
   const selected = stops.find(s => s.seat && keyFor(s) === focus);
-  const routeHalls = stops.length ? [...new Set(stops.map(s => s.hall))] : availability ? [availability.hall] : [];
+  const focusedPlace = selected?.place ?? null;
+  const markers = stops.flatMap((stop, index) => stop.seat
+    ? [{
+        place: stop.place,
+        number: index + 1,
+        colors: stop.balloons.map(b => problemsMap[b.problemId]?.color ?? '#aaa'),
+      }]
+    : []);
   const online = ws?.readyState === WebSocket.OPEN;
 
   async function submit(action: 'take' | 'deliver' | 'return' | Stop) {
@@ -101,15 +101,21 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
     try {
       const operation = typeof action === 'object' ? 'deliver-stop' : action;
       const path = batchId && action !== 'take' ? `/api/batches/${encodeURIComponent(batchId)}/${operation}` : '/api/batches';
-      let body: string | undefined;
-      if (action === 'take') body = JSON.stringify({ count, hall, batchId, expectedSize: mine.length });
-      if (typeof action === 'object') body = JSON.stringify({ place: action.place, hall: action.hall });
+      const items = typeof action === 'object' ? action.balloons : mine;
+      const expectedItems = Object.fromEntries(items.map(b => [b.runId, b.pickupId ?? null]));
+      let body = JSON.stringify({ expectedItems });
+      if (action === 'take') body = JSON.stringify({ count, hall, batchId, expectedSize: mine.length, expectedItems });
+      if (typeof action === 'object') body = JSON.stringify({ place: action.place, hall: action.hall, expectedItems });
       const response = await fetch(path, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${infoHolder.token}`, 'Content-Type': 'application/json' },
         body,
       });
       if (response.ok || response.status === 409) refresh();
+      if (response.status === 409) {
+        setMessage(t('batch.changed'));
+        return;
+      }
       if (!response.ok) throw Error();
       if (typeof action === 'object') {
         setFocus(current => current === keyFor(action) ? null : current);
@@ -160,41 +166,24 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
         <span className="batch-total">{batchId ? t('batch.inHand', { n: mine.length }) : availabilityLabel}</span>
       </div>
       {!batchId && picker}
-      {routeHalls.map((mapHall) => {
-        const shownSeats = byHall.get(mapHall);
-        if (!shownSeats?.size) return null;
-        const focusedPlace = selected?.hall === mapHall ? selected.place : null;
-        const zoomed = zoomedHall === mapHall;
-        const markers = stops.flatMap((stop, index) => stop.hall === mapHall && stop.seat
-          ? [{
-              place: stop.place,
-              number: index + 1,
-              colors: stop.balloons.map(b => problemsMap[b.problemId]?.color ?? '#aaa'),
-            }]
-          : []);
-        return (
-          <div key={JSON.stringify(mapHall)}>
-            <div className="batch-map-head">
-              <h3>
-                {t('batch.map')}
-                {mapHall && ` · ${mapHall}`}
-              </h3>
-              <button
-                className="batch-map-reset"
-                onClick={() => {
-                  if (focusedPlace) setFocus(null);
-                  setZoomedHall(zoomed || focusedPlace ? undefined : mapHall);
-                }}
-              >
-                {t(focusedPlace || zoomed ? 'batch.overview' : 'batch.zoom')}
-              </button>
-            </div>
-            <div className={zoomed && !focusedPlace ? 'batch-map-scroll zoomed' : 'batch-map-scroll'}>
-              <SeatingMap seats={[...shownSeats.values()]} stops={markers} focus={focusedPlace} />
-            </div>
-          </div>
-        );
-      })}
+      <div className="batch-map-head">
+        <h3>
+          {t('batch.map')}
+          {` · ${hall}`}
+        </h3>
+        <button
+          className="batch-map-reset"
+          onClick={() => {
+            setFocus(null);
+            setZoomed(!zoomed && !focusedPlace);
+          }}
+        >
+          {t(focusedPlace || zoomed ? 'batch.overview' : 'batch.zoom')}
+        </button>
+      </div>
+      <div className={zoomed && !focusedPlace ? 'batch-map-scroll zoomed' : 'batch-map-scroll'}>
+        <SeatingMap seats={seats} stops={markers} focus={focusedPlace} />
+      </div>
       {batchId && (
         <>
           <ol className="batch-stops">
@@ -208,10 +197,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
                 >
                   <span className="batch-stop-index">{i + 1}</span>
                   <span className="batch-destination">
-                    <strong>
-                      {t('batch.table', { place: stop.place })}
-                      {routeHalls.length > 1 && stop.hall && ` · ${stop.hall}`}
-                    </strong>
+                    <strong>{t('batch.table', { place: stop.place })}</strong>
                     <small>
                       {[...stop.teamNames].join(' · ')}
                       {!stop.seat && ` · ${t('batch.unmapped')}`}

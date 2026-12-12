@@ -265,6 +265,54 @@ class InflationTest {
         }
 
     @Test
+    fun `loss is charged exactly once across stations and reopens only the missing quantity`() =
+        runBlocking {
+            state = contest(5, 0)
+            val batch = send("resume").mine()
+            send("pause")
+            send("finish", batch = batch.id)
+            val loss = InflationCommand("loss", quantity = 1, operationId = UUID.randomUUID().toString(), color = "#FEFF01", expected = 0)
+            val calls =
+                listOf(first, second).map { station ->
+                    async { runCatching { repo.apply(station, loss, palette) { state } }.exceptionOrNull() }
+                }.awaitAll()
+            assertEquals(1, calls.count { it == null })
+            assertEquals(1, calls.count { it is StationConflict })
+            val after = send("sync", second).row(yellow)
+            assertEquals(4L, after.free)
+            assertEquals(1L, after.lost)
+            assertEquals(1, after.remaining)
+            assertEquals(4L, repo.deliveryStock(state, palette).free[yellow])
+            assertFailsWith<StationConflict> { send("undo", batch = batch.id) }
+            assertFailsWith<StationConflict> { repo.apply(first, loss.copy(expected = 1), palette) { state } }
+            val next = loss.copy(operationId = UUID.randomUUID().toString())
+            assertFailsWith<StationConflict> { repo.apply(first, next, palette) { state } }
+            assertFailsWith<StationConflict> { repo.apply(first, next.copy(quantity = 5, expected = 1), palette) { state } }
+            assertFailsWith<IllegalArgumentException> { repo.apply(first, next.copy(quantity = 0, expected = 1), palette) { state } }
+            assertEquals(1, send("resume", second).mine().planned)
+            assertTrue(send("resume").active.none { it.station == batch.station })
+            database.balloonRepository.truncate(keepStationSettings = true)
+            assertEquals(0L, send("sync").row(yellow).lost)
+        }
+
+    @Test
+    fun `ready loss uses up spare opening stock before requesting a replacement`() =
+        runBlocking {
+            state = contest(3, 0)
+            val stock = InflationCommand("stock", color = yellow, quantity = 4, expected = 0)
+            repo.apply(first, stock, palette) { state }
+            val loss = InflationCommand("loss", color = yellow, quantity = 1, expected = 0, operationId = UUID.randomUUID().toString())
+            val row = repo.apply(first, loss, palette) { state }.row(yellow)
+            assertEquals(4, row.stock)
+            assertEquals(3L, row.free)
+            assertEquals(0, row.remaining)
+            val restarted = InflationRepository(DatabaseConfig(directory.resolve("h2")))
+            assertEquals(3L, restarted.deliveryStock(state, palette).free[yellow])
+            assertFailsWith<StationConflict> { repo.apply(second, stock.copy(quantity = 0, expected = 4), palette) { state } }
+            assertEquals(3L, send("sync").row(yellow).free)
+        }
+
+    @Test
     fun `stock, missing colors, late assignment, FTS and fixed assignment`() =
         runBlocking {
             state = contest(200, 0, 6)

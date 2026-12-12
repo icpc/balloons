@@ -21,10 +21,11 @@ need to:
   * if you run distributed contest (or just have many rooms in the same building),
     you’ll be able to filter teams by their hall
 
-For a single live HTTP CLICS feed, Balloons checks the contest’s `problems` and `awards` endpoints every five seconds.
+For a single live HTTP CLICS feed (no emulation or previous days), Balloons checks the contest’s `problems` and `awards` endpoints every five seconds.
 The RGB colors apply to both the queue and the FTS section. A first solve reported by the feed becomes available once
 CDS publishes the corresponding `first-to-solve-<problem-id>` award. If the winner’s solve is missing from the feed,
-Balloons looks up the accepted submission in the same contest. Failed requests are retried.
+Balloons looks up the accepted submission in the same contest. Failed requests are retried. These requests are read-only. Multiple halls in one feed share the same awards.
+Other sources (including direct PCMS, multiple feeds and the demo replay) use the data from the feed alone.
 
 ## Launch
 
@@ -146,19 +147,29 @@ Put `seating.json` next to `settings.json`. Each entry describes a table. Use th
 
 ```json
 [
-  {"place": "100", "x": 0, "y": 1},
-  {"place": "101", "x": 1, "y": 1},
-  {"place": "200", "x": 0, "y": 0}
+  {"hall": "spb", "place": "100", "x": 0, "y": 1},
+  {"hall": "spb", "place": "101", "x": 1, "y": 1},
+  {"hall": "nsk", "place": "003", "x": 0, "y": 0}
 ]
 ```
 
-Assign teams to tables with the existing `place` column in `custom-fields.csv`. If using halls, add the matching `hall` string to both the CSV row and the seat. A table can appear on the map without an assigned team.
+Batch pickup requires an explicit hall. Assign teams using the exact feed IDs in `custom-fields.csv`. Add `hall` and `place` to any existing columns, preserving other metadata. Each pair must match a seat exactly, including case and leading zeros. Verify the place against the current seating plan. A team login prefix may identify the hall, but its number may differ from the table.
+
+```csv
+team_id,hall,place
+spb100,spb,100
+nsk003,nsk,003
+```
+
+A table can appear on the map without an assigned team. A hall without coordinates uses individual pickup only.
 
 For Saint Petersburg, copy `release-archive/examples/seating.json` into the contest config directory and use `spb` in the teams’ `hall` column. The layout follows the DAA floor plan, with 196 tables in eight rows. Restart the server after changing coordinates.
 
 On the queue page, available first-to-solve (FTS) balloons have a separate collapsible list. Volunteers claim and deliver them individually. The regular queue and batch picker exclude FTS balloons.
 
-Choose a quantity to take a batch of regular balloons. With all halls selected, the oldest available mapped submission determines the hall. Within that hall, the picker looks for a continuous horizontal segment that can supply the whole batch. Ties go to the segment with the oldest submission. For example, with one balloon per table at 100–104 and 110–119, a request for seven can go to 110–116 even when table 100 has waited longer.
+**All halls** shows the individual queue and your existing deliveries. The map and batch picker appear only after you choose a hall with a seating plan. Both availability and automatic pickup require a specific hall on the server. A route can only be extended automatically within its original hall. Switch back to that hall for bulk actions. Individual delivery and return remain available across filters.
+
+Choose a quantity to take a batch of regular balloons. Within that hall, the picker looks for a continuous horizontal segment that can supply the whole batch. Ties go to the segment with the oldest submission. For example, with one balloon per table at 100–104 and 110–119, a request for seven can go to 110–116 even when table 100 has waited longer.
 
 If a batch needs more than one segment, the picker chooses a pair of facing segments that can supply the most of the requested balloons. Ties favor the starting segment that can supply more of them, then the oldest submission. The volunteer finishes one segment and crosses the open horizontal aisle to the tables directly opposite. For example, after 320–329, the next preference is 220–229. Other segments along that aisle come next, and adjacent back-to-back tables such as 510 and 610 come last.
 
@@ -166,11 +177,11 @@ The picker infers segments and aisles from all table coordinates in each hall. A
 
 Adding to a batch continues from its oldest undelivered mapped stop in the target hall. In halls without an inflation counter, the server minimizes the largest straight-line distance to the tables already selected within each route preference. Ties favor the most frequent matching balloon color, then the oldest submission. Teams without coordinates still appear in the manual queue.
 
-When an inflation operator is configured, the St Petersburg (`spb`) picker counts ready balloons by physical color. Ready stock is the opening stock plus confirmed production, less balloons volunteers are carrying or have delivered. Taking a balloon manually also uses one unit. Returning it frees that unit. A partial inflation batch contributes the quantity confirmed by the operator.
+When an inflation operator is configured, the St Petersburg (`spb`) picker counts ready balloons by physical color. Ready stock is the opening stock plus confirmed production, less recorded losses and balloons volunteers are carrying or have delivered. Taking a balloon manually also uses one unit. Returning it frees that unit. A partial inflation batch contributes the quantity confirmed by the operator.
 
 The picker chooses rows using the number of requests their ready stock can fill. Within a row it takes the color with the largest remaining stock first. Ties favor colors being inflated, followed by the earliest eligible color in any running station's queue, then distance and submission time. When a color runs out, the picker skips it and continues along the route. If three balloons are ready for a request of five, the volunteer receives three and can add more after the next inflation batch.
 
-The volunteer sees stops in visiting order, starting at the oldest submission and visiting the nearest remaining stop in the current row before switching rows. Each stop shows the problem letters and colors to deliver. Tapping a stop zooms the map. With multiple stops left, **Done** beside a table marks its balloons delivered and removes that stop from the route. Use the batch delivery button for the last table. The batch survives reconnects and can be marked delivered together. Use **Return batch** to put all its undelivered balloons back in the queue in submission order. Taking a regular balloon from the available queue adds its table and color to the same route. Use **Add more balloons** to extend the route by quantity. A route spanning multiple halls shows a separate seating plan for each hall.
+The volunteer sees stops in visiting order, starting at the oldest submission and visiting the nearest remaining stop in the current row before switching rows. Each stop shows the problem letters and colors to deliver. Tapping a stop zooms the map. With multiple stops left, **Done** beside a table marks its balloons delivered and removes that stop from the route. Use the batch delivery button for the last table. The batch survives reconnects and can be marked delivered together. Use **Return batch** to put all its undelivered balloons back in the queue in submission order. Taking a regular balloon from the available queue adds its table and color to the same route. Use **Add more balloons** to extend the route by quantity. The web client sends the displayed reservations with batch actions so a stale tab cannot confirm a changed set of balloons.
 
 ## Inflation station
 
@@ -186,9 +197,13 @@ Sign in on separate devices or browser profiles. Each profile remembers its own 
 
 The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from ordinary solves of that color by teams whose `hall` is `spb` in `custom-fields.csv`. The same hall rule applies to the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
 
-**Space** confirms the current batch. **Right Shift + minus** releases it and defers the color on this station for the configured number of completed batches. Use **Restore now** to end a deferral early. **Partial batch** records the actual count. **Undo** restores the last counted quantity and releases its automatically assigned successor. **Pause** takes effect after the current batch. A reload restores the current reservation, and a settings change applies to subsequent assignments.
+**Space** confirms the current batch. **Right Shift + minus** releases it and defers the color on this station for the configured number of completed batches. Use **Restore now** to end a deferral early. **Partial batch** records the actual count. **Undo** reverses the last confirmed quantity and releases its automatically assigned successor only if the free stock covers the correction. **Pause** takes effect after the current batch. A reload restores the current reservation, and a settings change applies to subsequent assignments.
 
-The bundled [physical palette](src/main/resources/inflation-colors.json) names the camera colors and maps contest RGB aliases to the same stock. An optional `inflation-colors.json` next to `settings.json` replaces this list on restart. Unlisted RGB values keep separate stock, with their hex code shown alongside an approximate name. The opening stock should reflect balloons physically available for ordinary deliveries before the contest starts.
+**Loss before pickup.** Open **Queue → Available balloons** on either station. Confirm **Write off 1** next to the correct color. The free count drops by one across both stations. The loss is recorded separately from the opening stock. If the remaining supply already covers demand, no extra work is assigned.
+
+**Loss in transit.** The carrier confirms **Lost** on the specific regular SPB balloon in their personal list. This writes off the original color and reopens the request in a single transaction. The other balloons stay with the carrier. Use **Return** only for intact balloons. A loss already reported by the carrier must not be entered again at the station. FTS and other halls have no SPB stock deduction.
+
+The bundled [physical palette](src/main/resources/inflation-colors.json) names the camera colors and maps contest RGB aliases to the same stock. The bundle includes all 15 physical colors and the corresponding contest HEX aliases. An optional `inflation-colors.json` next to `settings.json` replaces this list on restart. If you have an older override, merge its custom entries with the new aliases before starting the contest. A valid unlisted RGB value keeps separate stock, appears as **Not in palette** with its HEX, and produces one warning per problem and shade. Missing and invalid colors wait for assignment. The opening stock should reflect balloons physically available for ordinary deliveries before the contest starts.
 
 For future CV integration, each batch has a stable ID, station, color, UTC start/end times and planned/confirmed counts. The station has an optional camera station ID. The separate observation table accepts the camera's event UUID, station ID, observation time, nullable color and an optional batch reference. A future adapter can deduplicate by UUID and resolve the station, capture interval and palette before associating an observation. Production totals come exclusively from confirmed batches. Camera ingestion is outside this release. The existing `reset-contest` command also clears inflation data.
 
@@ -198,4 +213,4 @@ The [included demo](release-archive/examples/inflation-replay/replay.json) repla
 
 Run `java -jar balloons.jar -c PATH --demo-replay` to replay the timestamped solves from `PATH/replay.json`. The file uses the same JSON shape as the initial authenticated `/api/balloons` WebSocket snapshot, including contest problems, teams, seats and balloons. Each team's `displayName` and `hall` locate its table. The server scales the original contest times so the last solution arrives at 10:00. All connected delivery and inflation stations share the same clock.
 
-The demo bar shows elapsed time and the number of released solves. **Restart replay** starts the clock at zero for everyone and clears assignments, delivery marks and confirmed inflation from the prior run. Station identities, settings, pause state, opening stock and volunteer accounts persist. Each new server launch also starts a fresh run. Replay uses a separate `h2-replay` database. For a new demo, run `java -jar balloons.jar -c PATH --demo-replay volunteer create LOGIN PASSWORD` once for each login you need (`operator` and `operator2`).
+The demo bar shows elapsed time and the number of released solves. **Restart replay** starts the clock at zero for everyone and clears assignments, delivery marks, losses and confirmed inflation from the prior run. Station identities, settings, pause state, opening stock and volunteer accounts persist. Each new server launch also starts a fresh run. Replay uses a separate `h2-replay` database. For a new demo, run `java -jar balloons.jar -c PATH --demo-replay volunteer create LOGIN PASSWORD` once for each login you need (`operator` and `operator2`).

@@ -8,6 +8,7 @@ import org.icpclive.balloons.db.tables.references.BALLOON
 import org.icpclive.balloons.db.tables.references.INFLATION_BATCH
 import org.icpclive.balloons.db.tables.references.INFLATION_DEFERRAL
 import org.icpclive.balloons.db.tables.references.INFLATION_GUARD
+import org.icpclive.balloons.db.tables.references.INFLATION_LOSS
 import org.icpclive.balloons.db.tables.references.INFLATION_OBSERVATION
 import org.icpclive.balloons.db.tables.references.INFLATION_STATION
 import org.icpclive.balloons.db.tables.references.INFLATION_STOCK
@@ -216,6 +217,7 @@ class BalloonRepository(
                 DSL.using(connection).transaction { tx ->
                     val db = tx.dsl()
                     db.selectFrom(INFLATION_GUARD).where(INFLATION_GUARD.ID.eq(1)).forUpdate().fetchSingle()
+                    db.deleteFrom(INFLATION_LOSS).execute()
                     db.deleteFrom(INFLATION_OBSERVATION).execute()
                     db.deleteFrom(INFLATION_DEFERRAL).execute()
                     db.deleteFrom(INFLATION_BATCH).execute()

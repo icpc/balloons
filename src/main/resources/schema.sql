@@ -72,3 +72,15 @@ create table if not exists inflation_observation (
     batch_id varchar(36) references inflation_batch(id)
 );
 create index if not exists inflation_batch_interval on inflation_batch(station_id, started_at);
+
+-- Write-offs are independent of production and of the opening stock.
+create table if not exists inflation_loss (
+    operation_id uuid primary key,
+    color varchar(7) not null,
+    quantity int not null check (quantity > 0),
+    recorded_at timestamp with time zone not null default current_timestamp,
+    station_id varchar(36) references inflation_station(id),
+    volunteer_id bigint,
+    team_id varchar(255),
+    problem_id varchar(255)
+);

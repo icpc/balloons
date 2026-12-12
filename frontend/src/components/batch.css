@@ -71,11 +71,29 @@
 .batch-return:hover { background: #e3eee7; }
 .batch-message { margin: .65rem 0 0; }
 .balloons-main.active-balloons { width: 100%; max-width: 100%; min-width: 0; }
+.balloon-loss {
+  border: 1px solid #c89485;
+  padding: .35rem .65rem;
+  background: white;
+  color: #96341e;
+  font-size: 1rem;
+}
+.balloon-loss:hover { background: #fff2ee; }
+.balloon-loss:disabled { opacity: .55; cursor: default; }
 @media (max-width: 650px) {
   #root { padding: .75rem; }
   .balloons-main .problem-list { max-width: 100%; overflow-x: auto; padding-bottom: .4rem; }
   .balloons-main .balloon-list { display: block; }
-  .balloons-main .balloon-row { display: grid; grid-template-columns: 2rem .75rem minmax(3rem, 1fr) auto; align-items: center; border-bottom: 1px solid #dae2dd; padding: .25rem 0; }
+  .balloons-main .balloon-row { display: grid; grid-template-columns: 2rem 1.5rem minmax(3rem, 1fr) auto; align-items: center; border-bottom: 1px solid #dae2dd; padding: .25rem 0; }
+  .balloons-main .balloon-row .fts { font-size: 1.1rem; padding: 0; text-align: center; }
+  .balloons-main .balloon-row .actions:has(.balloon-loss) {
+    grid-area: 3 / 1 / 4 / -1;
+    display: flex;
+    gap: .4rem;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: end;
+  }
   .balloons-main .balloon-row .team-name { grid-column: 3 / -1; min-width: 0; max-width: none; overflow-wrap: anywhere; }
   .balloons-main .balloon-row .actions, .balloons-main .balloon-row .team-place { font-size: 1rem; }
   .balloons-main .balloon-row .actions a { display: inline-flex; align-items: center; min-height: 2.75rem; }

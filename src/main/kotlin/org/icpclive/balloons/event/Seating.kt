@@ -95,17 +95,18 @@ private val byTime = compareBy<Candidate>({ it.balloon.time }, { it.balloon.runI
 
 @Serializable
 data class BatchAvailability(
-    val hall: String?,
+    val hall: String,
     val count: Int,
 )
 
+internal fun String?.isSpecificHall(): Boolean = !isNullOrBlank() && trim().lowercase() !in setOf("all", "all halls", "null", "*")
+
 private class BatchCandidates(
     state: State,
-    requestedHall: String?,
+    val hall: String,
     stock: DeliveryStock?,
     active: List<Balloon> = emptyList(),
 ) {
-    val hall: String?
     val available: List<Candidate>
     val carried: List<Candidate>
     val hallStock: DeliveryStock?
@@ -117,7 +118,7 @@ private class BatchCandidates(
 
         fun mapped(balloon: Balloon): Candidate? {
             val team = teams[balloon.teamId] ?: return null
-            if (requestedHall != null && requestedHall != team.hall) return null
+            if (hall != team.hall) return null
             val seat = seats[team.hall to team.displayName] ?: return null
             val color =
                 if (team.hall == INFLATION_HALL && stock != null) {
@@ -128,16 +129,13 @@ private class BatchCandidates(
             return Candidate(balloon, seat, color)
         }
 
-        val eligible =
+        available =
             state.balloons.values.asSequence()
                 .filter { !it.isFTS && !it.delivered && it.takenBy == null }
                 .mapNotNull(::mapped)
                 .filter { stock == null || it.seat.hall != INFLATION_HALL || (stock.free[it.color] ?: 0L) > 0 }
                 .toList()
-        val oldest = eligible.minWithOrNull(byTime)
-        hall = if (oldest != null) oldest.seat.hall else requestedHall ?: state.contest.seats.firstOrNull()?.hall
-        available = eligible.filter { it.seat.hall == hall }
-        carried = active.mapNotNull(::mapped).filter { it.seat.hall == hall }
+        carried = active.mapNotNull(::mapped)
         hallStock = stock?.takeIf { hall == INFLATION_HALL }
     }
 }
@@ -149,9 +147,10 @@ private fun List<Candidate>.capacity(free: Map<String, Long>?): Int {
 }
 
 fun State.batchAvailability(
-    hall: String?,
+    hall: String,
     stock: DeliveryStock? = null,
 ): BatchAvailability {
+    if (!hall.isSpecificHall()) return BatchAvailability(hall, 0)
     val pool = BatchCandidates(this, hall, stock)
     return BatchAvailability(pool.hall, pool.available.capacity(pool.hallStock?.free))
 }
@@ -178,11 +177,12 @@ private fun List<Candidate>.batchStart(
 
 fun State.selectBatch(
     count: Int,
-    hall: String?,
+    hall: String,
     active: List<Balloon> = emptyList(),
     stock: DeliveryStock? = null,
 ): List<Balloon> {
-    if (count < 1) return emptyList()
+    if (count < 1 || !hall.isSpecificHall()) return emptyList()
+    if (active.any { carried -> contest.teams.none { it.id == carried.teamId && it.hall == hall } }) return emptyList()
     val pool = BatchCandidates(this, hall, stock, active)
     val candidates = pool.available.toMutableList()
     if (candidates.isEmpty()) return emptyList()

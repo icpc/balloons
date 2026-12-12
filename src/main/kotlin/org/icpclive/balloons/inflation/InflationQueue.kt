@@ -1,11 +1,7 @@
 package org.icpclive.balloons.inflation
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import org.icpclive.balloons.event.State
-import java.nio.file.Path
-import kotlin.io.path.exists
-import kotlin.io.path.readText
 import kotlin.time.Duration
 
 const val INFLATION_HALL = "spb"
@@ -14,63 +10,6 @@ data class StockAtPickup(
     val tracked: Boolean,
     val color: String? = null,
 )
-
-@Serializable
-data class PaletteColor(
-    val hex: String,
-    val cameraName: String,
-    val ru: String,
-    val en: String,
-    val aliases: List<String> = emptyList(),
-)
-
-private val rgb = Regex("#[0-9a-f]{6}([0-9a-f]{2})?")
-
-class InflationPalette(
-    entries: List<PaletteColor>,
-) {
-    val colors = entries.associateBy { it.hex }
-    private val lookup =
-        buildMap {
-            for (entry in entries) {
-                require(entry.hex.matches(Regex("#[0-9a-f]{6}")))
-                for (hex in entry.aliases + entry.hex) {
-                    val key = hex.lowercase()
-                    require(key.matches(rgb) && put(key.take(7), entry.hex) == null) { "Duplicate or invalid inflation color: $hex" }
-                }
-            }
-        }
-
-    fun key(value: String?): String? {
-        val hex = value?.lowercase()?.takeIf { it.matches(rgb) }?.take(7) ?: return null
-        return lookup[hex] ?: hex
-    }
-
-    // An unlisted contest shade keeps its own stock and queue. Its nearest name is only a display hint.
-    fun label(key: String): PaletteColor {
-        colors[key]?.let { return it }
-
-        fun distance(hex: String): Int =
-            listOf(1, 3, 5).sumOf { offset ->
-                val difference = hex.substring(offset, offset + 2).toInt(16) - key.substring(offset, offset + 2).toInt(16)
-                difference * difference
-            }
-        val nearest = colors.values.minByOrNull { distance(it.hex) }
-        return PaletteColor(key, "", "${nearest?.ru.orEmpty()} · $key", "${nearest?.en.orEmpty()} · $key")
-    }
-
-    companion object {
-        fun load(path: Path? = null): InflationPalette {
-            val data =
-                if (path?.exists() == true) {
-                    path.readText()
-                } else {
-                    checkNotNull(javaClass.getResource("/inflation-colors.json")).readText()
-                }
-            return InflationPalette(Json.decodeFromString<List<PaletteColor>>(data))
-        }
-    }
-}
 
 @Serializable
 data class InflationBatch(
@@ -89,6 +28,8 @@ data class ColorQueue(
     val stock: Int,
     val remaining: Int,
     val deferredFor: Long,
+    val free: Long = 0,
+    val lost: Long = 0,
 )
 
 @Serializable
@@ -113,7 +54,7 @@ internal class InflationDemand(
     state: State,
     private val palette: InflationPalette,
 ) {
-    val problemColors = state.contest.problems.associate { it.id to palette.key(it.color) }
+    val problemColors = state.contest.problems.associate { it.id to palette.problemKey(it) }
     private val spbTeams = state.contest.teams.filter { it.hall == INFLATION_HALL }.mapTo(mutableSetOf()) { it.id }
     private val requests =
         state.balloons.values.asSequence()
@@ -155,7 +96,7 @@ internal class InflationDemand(
         val oldest = mutableMapOf<String, Duration>()
         return keys.map { key ->
             val times = requests[key].orEmpty()
-            val covered = (stock[key] ?: 0).toLong() + (produced[key] ?: 0) + (reserved[key] ?: 0)
+            val covered = ((stock[key] ?: 0).toLong() + (produced[key] ?: 0) + (reserved[key] ?: 0)).coerceAtLeast(0)
             val remaining = (times.size - covered).coerceAtLeast(0).toInt()
             if (remaining > 0) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
             val label = palette.label(key)

@@ -45,7 +45,7 @@ class DemoReplay(
         val elapsed = elapsed()
         while (cursor < ordered.size && dueAt[cursor] <= elapsed) {
             val original = ordered[cursor]
-            emit(original.copy(runId = "$generation/${original.runId}", takenBy = null, delivered = false, batchId = null))
+            emit(original.copy(runId = "$generation/${original.runId}", takenBy = null, delivered = false, batchId = null, pickupId = null))
             cursor++
         }
     }

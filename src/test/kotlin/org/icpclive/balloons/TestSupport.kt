@@ -117,6 +117,7 @@ class FakeCds {
         name: String = "Test contest",
         hiddenTeams: Set<String> = setOf("t3"),
         firstTeamHall: String = "North",
+        otherHall: String? = null,
     ) {
         updates.trySend(
             InfoUpdate(
@@ -133,9 +134,9 @@ class FakeCds {
                         ),
                     teamList =
                         listOf(
-                            team("t2", isHidden = "t2" in hiddenTeams),
+                            team("t2", isHidden = "t2" in hiddenTeams, customFields = otherHall?.let { mapOf("hall" to it) }.orEmpty()),
                             team("t1", isHidden = "t1" in hiddenTeams, customFields = mapOf("place" to "B2", "hall" to firstTeamHall)),
-                            team("t3", isHidden = "t3" in hiddenTeams),
+                            team("t3", isHidden = "t3" in hiddenTeams, customFields = otherHall?.let { mapOf("hall" to it) }.orEmpty()),
                         ),
                     groupList = emptyList(),
                     organizationList = emptyList(),

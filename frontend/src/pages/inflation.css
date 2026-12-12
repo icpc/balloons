@@ -49,6 +49,9 @@
 .infl-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem,100%),1fr)); gap: 1.5rem 3rem; margin-top: 2rem; }
 .infl-lists ul, .infl-deferred { list-style: none; padding: 0; margin: .5rem 0; }
 .infl-lists li { display: flex; align-items: baseline; gap: .7rem; border-bottom: 1px solid var(--line); padding: .55rem 0; }
+.infl-ready li { flex-wrap: wrap; align-items: center; }
+.infl-ready small { color: var(--muted); }
+.infl-ready button { padding: .4rem .65rem; font-size: .9rem; }
 .infl-lists li strong { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .infl-lists p, .infl-settings p, .infl-deferred li > span:nth-child(2) { color: var(--muted); }
 .infl-deferred li { padding-block: .35rem; }

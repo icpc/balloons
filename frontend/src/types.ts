@@ -46,6 +46,7 @@ export interface Balloon {
   time: number
   takenBy: string | null
   batchId?: string | null
+  pickupId?: string | null
   delivered: boolean
 }
 

@@ -92,7 +92,7 @@ class EventStreamTest {
     private val ClientMessage.balloon get() = (event as BalloonUpdated).balloon
 
     private fun FakeCds.startWithFirstSolves(team: String = "t3") {
-        contest(hiddenTeams = emptySet())
+        contest(hiddenTeams = emptySet(), otherHall = "North")
         run("fts-a", team, "A")
         run("fts-b", team, "B")
     }
@@ -103,7 +103,7 @@ class EventStreamTest {
 
     @Test
     fun `a volunteer can deliver one stop and finish the rest later`() =
-        streamTest(listOf(Seat("t2", 0.0, 0.0), Seat("t3", 1.0, 0.0))) {
+        streamTest(listOf(Seat("t2", 0.0, 0.0, "North"), Seat("t3", 1.0, 0.0, "North"))) {
             val alice = db.addVolunteer("alice")
             val bob = db.addVolunteer("bob")
             cds.startWithFirstSolves("t1")
@@ -111,9 +111,9 @@ class EventStreamTest {
             cds.run("b", "t2", "B")
             cds.run("c", "t3", "A")
             awaitRegularBalloons("a", "b", "c")
-            assertTrue(stream.takeBatch(3, null, alice, "alice"))
+            assertTrue(stream.takeBatch(3, "North", alice, "alice"))
             val id = assertNotNull(snapshot().balloons.getValue("a").batchId)
-            val firstStop = DeliveryStop("t2")
+            val firstStop = DeliveryStop("t2", "North")
             assertFalse(stream.deliverBatch(id, bob, "bob", firstStop))
             assertFalse(stream.deliverBatch(id, alice, "alice", DeliveryStop("t2", "Other hall")))
             assertTrue(stream.deliverBatch(id, alice, "alice", firstStop))
@@ -128,7 +128,7 @@ class EventStreamTest {
 
     @Test
     fun `only the owner can return the remaining balloons of a batch`() =
-        streamTest(listOf(Seat("B2", 1.0, 1.0, "North"), Seat("t2", 2.0, 1.0))) {
+        streamTest(listOf(Seat("B2", 1.0, 1.0, "North"), Seat("t2", 2.0, 1.0, "North"))) {
             val alice = db.addVolunteer("alice")
             val bob = db.addVolunteer("bob")
             cds.startWithFirstSolves()
@@ -184,11 +184,12 @@ class EventStreamTest {
             awaitRegularBalloons("r1", "r2", "manual")
             assertTrue(stream.processCommand(TakeBalloon("manual"), alice))
             val batchId = assertNotNull(snapshot().balloons.getValue("manual").batchId)
-            assertTrue(stream.takeBatch(5, null, alice, "alice", batchId, expectedSize = 1))
             assertFalse(stream.takeBatch(5, null, alice, "alice", batchId, expectedSize = 1))
+            assertTrue(stream.takeBatch(5, "North", alice, "alice", batchId, expectedSize = 1))
+            assertFalse(stream.takeBatch(5, "North", alice, "alice", batchId, expectedSize = 1))
             assertEquals(batchId, snapshot().balloons.getValue("r1").batchId)
             assertEquals(batchId, snapshot().balloons.getValue("r2").batchId)
-            assertFalse(stream.takeBatch(5, null, bob, "bob"))
+            assertFalse(stream.takeBatch(5, "North", bob, "bob"))
             assertFalse(stream.deliverBatch(batchId, bob, "bob"))
             val restarted = Fixture(db, scope, listOf(Seat("B2", 4.0, 2.0, "North")))
             restarted.cds.startWithFirstSolves()
@@ -248,12 +249,12 @@ class EventStreamTest {
 
     @Test
     fun `first solves are taken separately and survive batch completion and return`() =
-        streamTest(listOf(Seat("B2", 0.0, 0.0, "North"), Seat("t2", 1.0, 0.0))) {
+        streamTest(listOf(Seat("B2", 0.0, 0.0, "North"), Seat("t2", 1.0, 0.0, "North"))) {
             val alice = db.addVolunteer("alice")
             val bob = db.addVolunteer("bob")
             cds.startWithFirstSolves("t2")
             awaitRegularBalloons()
-            assertFalse(stream.takeBatch(5, null, alice, "alice"))
+            assertFalse(stream.takeBatch(5, "North", alice, "alice"))
             assertTrue(stream.processCommand(TakeBalloon("fts-a"), alice))
             val first = snapshot().balloons.getValue("fts-a")
             assertEquals("alice", first.takenBy)
@@ -261,11 +262,11 @@ class EventStreamTest {
 
             cds.run("ordinary", "t1", "A")
             awaitRegularBalloons("ordinary")
-            assertTrue(stream.takeBatch(5, null, alice, "alice"))
+            assertTrue(stream.takeBatch(5, "North", alice, "alice"))
             val batchId = assertNotNull(snapshot().balloons.getValue("ordinary").batchId)
             assertTrue(stream.returnBatch(batchId, alice, "alice"))
             assertEquals(first, snapshot().balloons.getValue("fts-a"))
-            assertTrue(stream.takeBatch(5, null, alice, "alice"))
+            assertTrue(stream.takeBatch(5, "North", alice, "alice"))
             val nextId = assertNotNull(snapshot().balloons.getValue("ordinary").batchId)
             assertTrue(stream.deliverBatch(nextId, alice, "alice"))
             assertEquals(first, snapshot().balloons.getValue("fts-a"))
@@ -299,13 +300,13 @@ class EventStreamTest {
 
     @Test
     fun `a rejudge updates batch membership without changing the owner`() =
-        streamTest(listOf(Seat("t2", 1.0, 0.0))) {
+        streamTest(listOf(Seat("t2", 1.0, 0.0, "North"))) {
             val alice = db.addVolunteer("alice")
-            startedInbox()
+            cds.contest(otherHall = "North")
             cds.run("first", "t1", "A")
             cds.run("next", "t2", "A")
             awaitBalloons("first" to true, "next" to false)
-            assertTrue(stream.takeBatch(1, null, alice, "alice"))
+            assertTrue(stream.takeBatch(1, "North", alice, "alice"))
             val batchId = assertNotNull(snapshot().balloons.getValue("next").batchId)
             cds.run("first", "t1", "A", verdict = Verdict.WrongAnswer)
             awaitBalloons("next" to true)

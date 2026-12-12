@@ -5,6 +5,8 @@ export interface ColorQueue {
   ru: string
   en: string
   stock: number
+  free: number
+  lost: number
   remaining: number
   deferredFor: number
 }
@@ -33,19 +35,24 @@ type Command
     | { type: 'finish', batchId: string, quantity?: number }
     | { type: 'skip' | 'undo', batchId: string }
     | { type: 'restore', color: string }
+    | { type: 'loss', color: string, quantity: number, expected: number, operationId: string }
     | { type: 'stock', color: string, quantity: number, expected: number }
     | { type: 'settings', batchSize: number, skipLength: number };
 
-function stationId() {
-  const key = 'inflation.station';
-  const existing = localStorage.getItem(key);
-  if (existing) return existing;
+export function newOperationId() {
   // getRandomValues also works at a plain HTTP address on a contest LAN.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
   const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-  const id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+function stationId() {
+  const key = 'inflation.station';
+  const existing = localStorage.getItem(key);
+  if (existing) return existing;
+  const id = newOperationId();
   localStorage.setItem(key, id);
   return id;
 }
@@ -83,7 +90,8 @@ export function useInflationStation(token: string) {
       if (generation.current !== epoch) return;
       setOffline(false);
       if (!response.ok) {
-        setError(response.status === 409 ? 'conflict' : 'failed');
+        const conflict = command.type === 'undo' || command.type === 'loss' || command.type === 'stock';
+        setError(response.status === 409 ? (conflict ? 'stockConflict' : 'conflict') : 'failed');
         return;
       }
       const result = await response.json() as StationView;

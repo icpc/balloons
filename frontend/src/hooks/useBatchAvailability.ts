@@ -2,20 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import { useWebSocket } from '../contexts/WebSocketContext';
 
 interface Availability {
-  hall: string | null
+  hall: string
   count: number
 }
 
 export function useBatchAvailability(token: string | null, hall: string | null) {
   const ws = useWebSocket();
-  const [result, setResult] = useState<{ token: string, filter: string | null, value: Availability | null }>();
+  const [result, setResult] = useState<{ token: string, filter: string, value: Availability | null }>();
   const requestRefresh = useRef<() => void>(undefined);
 
   useEffect(() => {
     setResult(undefined);
-    if (!token) return;
+    if (!token || !hall) return;
     const filter = { token, filter: hall };
-    const url = '/api/batches/availability' + (hall === null ? '' : `?hall=${encodeURIComponent(hall)}`);
+    const url = `/api/batches/availability?hall=${encodeURIComponent(hall)}`;
     let closed = false;
     let activeRequest: AbortController | undefined;
     let timer: number | undefined;
@@ -45,7 +45,10 @@ export function useBatchAvailability(token: string | null, hall: string | null) 
           headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
           signal: controller.signal,
         });
-        if (response.ok) value = await response.json() as Availability;
+        if (response.ok) {
+          const data = await response.json() as Availability;
+          if (data.hall === hall) value = data;
+        }
       } catch {
         // Retry on the next poll or delivery update.
       } finally {

@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { InfoHolder } from '../types';
 import { GlobalError } from '../components/GlobalError';
-import { useInflationStation } from '../hooks/useInflationStation';
+import { newOperationId, useInflationStation } from '../hooks/useInflationStation';
 import InflationSettings, { ColorLabel } from './InflationSettings';
 import './inflation.css';
 
@@ -68,6 +68,7 @@ function Station({ token }: { token: string }) {
   }
 
   const colors = new Map(view?.colors.map(item => [item.color, item]));
+  const inventory = view?.colors.filter(c => c.free !== 0 || c.lost > 0) ?? [];
   const activeColor = mine && colors.get(mine.color);
   const label = (color: string) => {
     const item = colors.get(color);
@@ -209,6 +210,30 @@ function Station({ token }: { token: string }) {
                       ))}
                     </ul>
                     {!view.active.length && <p>{t('inflation.noActive')}</p>}
+                  </section>
+                  <section className="infl-ready">
+                    <h2>{t('inflation.ready')}</h2>
+                    <p>{t('inflation.readyHint')}</p>
+                    <ul>
+                      {inventory.map(c => (
+                        <li key={c.color}>
+                          <ColorLabel item={c} />
+                          <strong>{c.free}</strong>
+                          {c.lost > 0 && <small>{t('inflation.lost', { n: c.lost })}</small>}
+                          <button
+                            disabled={disabled || c.free < 1}
+                            onClick={() => {
+                              if (window.confirm(t('inflation.confirmLoss', { color: label(c.color) }))) {
+                                act({ type: 'loss', color: c.color, expected: c.lost, quantity: 1, operationId: newOperationId() });
+                              }
+                            }}
+                          >
+                            {t('inflation.loss')}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {!inventory.length && <p>{t('inflation.noReady')}</p>}
                   </section>
                 </div>
               )}

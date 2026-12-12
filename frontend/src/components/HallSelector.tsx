@@ -21,10 +21,10 @@ const HallSelector = () => {
   }, [contest.teams]);
 
   useEffect(() => {
-    if (selectedHall && !halls.includes(selectedHall)) {
+    if (contest.teams.length && selectedHall && !halls.includes(selectedHall)) {
       dispatch(setSelectedHall(null));
     }
-  }, [halls, selectedHall, dispatch]);
+  }, [contest.teams.length, halls, selectedHall, dispatch]);
 
   if (halls.length === 0) return null;
 

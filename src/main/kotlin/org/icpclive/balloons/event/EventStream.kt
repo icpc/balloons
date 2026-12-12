@@ -181,12 +181,16 @@ class EventStream(
         balloonRepository.activeBatchId(volunteerId) ?: UUID.randomUUID().toString()
 
     private suspend fun stockFor(
-        hall: String?,
+        hall: String,
         includeQueue: Boolean,
-    ): DeliveryStock? = if (hall == null || hall == INFLATION_HALL) inflation?.deliveryStock(state, palette, includeQueue) else null
+    ): DeliveryStock? = if (hall == INFLATION_HALL) inflation?.deliveryStock(state, palette, includeQueue) else null
 
-    suspend fun batchAvailability(hall: String?): BatchAvailability =
+    suspend fun batchAvailability(hall: String): BatchAvailability =
         mutex.withLock { state.batchAvailability(hall, stockFor(hall, includeQueue = false)) }
+
+    // The same number of stops may hide a replacement, even a new pickup of the very same run.
+    private fun List<Balloon>.matches(expected: Map<String, String?>?): Boolean =
+        expected == null || associate { it.runId to it.pickupId } == expected
 
     suspend fun takeBatch(
         count: Int,
@@ -195,12 +199,30 @@ class EventStream(
         login: String,
         batchId: String? = null,
         expectedSize: Int = 0,
+        expectedItems: Map<String, String?>? = null,
     ): Boolean =
         mutex.withLock {
+            if (hall == null || !hall.isSpecificHall()) return false
             val active = state.balloons.values.filter { it.batchId != null && it.takenBy == login && !it.delivered }
             if (count <= 0 || active.size != expectedSize || active.firstOrNull()?.batchId != batchId) return false
+            if (!active.matches(expectedItems)) return false
             val balloons = state.selectBatch(count, hall, active, stockFor(hall, includeQueue = true))
             changeBatch(balloons, volunteerId, login, batchId ?: activeOrNewBatch(volunteerId), deliver = false)
+        }
+
+    suspend fun reportLoss(
+        runId: String,
+        pickupId: String,
+        volunteerId: Long,
+    ): Boolean =
+        mutex.withLock {
+            val balloon = state.balloons[runId] ?: return false
+            if (inflation == null || balloon.pickupId != pickupId || balloon.delivered || balloon.isFTS) return false
+            withContext(NonCancellable) {
+                if (!inflation.loseInTransit(balloon, volunteerId, UUID.fromString(pickupId))) return@withContext false
+                publishDelivery(balloon.copy(takenBy = null, batchId = null, pickupId = null))
+                true
+            }
         }
 
     suspend fun deliverBatch(
@@ -208,6 +230,7 @@ class EventStream(
         volunteerId: Long,
         login: String,
         stop: DeliveryStop? = null,
+        expectedItems: Map<String, String?>? = stop?.expectedItems,
     ): Boolean =
         mutex.withLock {
             val teams = state.contest.teams.associateBy { it.id }
@@ -217,6 +240,7 @@ class EventStream(
                     val atStop = stop == null || (stop.place == (team?.displayName ?: balloon.teamId) && stop.hall == team?.hall)
                     atStop && balloon.batchId == batchId && balloon.takenBy == login && !balloon.delivered
                 }
+            if (!balloons.matches(expectedItems)) return false
             changeBatch(balloons, volunteerId, login, batchId, deliver = true)
         }
 
@@ -224,13 +248,15 @@ class EventStream(
         batchId: String,
         volunteerId: Long,
         login: String,
+        expectedItems: Map<String, String?>? = null,
     ): Boolean =
         mutex.withLock {
             withContext(NonCancellable) {
                 val balloons = state.balloons.values.filter { it.batchId == batchId && it.takenBy == login && !it.delivered }
+                if (!balloons.matches(expectedItems)) return@withContext false
                 if (balloons.isEmpty() || !balloonRepository.returnBatch(balloons, batchId, volunteerId)) return@withContext false
                 for (balloon in balloons) {
-                    publishDelivery(balloon.copy(takenBy = null, batchId = null))
+                    publishDelivery(balloon.copy(takenBy = null, batchId = null, pickupId = null))
                 }
                 true
             }
@@ -258,7 +284,9 @@ class EventStream(
                 return@withContext false
             }
             for (balloon in balloons) {
-                publish(BalloonUpdated(balloon.copy(takenBy = login, batchId = batchId, delivered = deliver)))
+                val pickupId =
+                    if (!deliver && inflation != null && stockAtPickup(balloon)?.color != null) UUID.randomUUID().toString() else null
+                publish(BalloonUpdated(balloon.copy(takenBy = login, batchId = batchId, delivered = deliver, pickupId = pickupId)))
             }
             true
         }
@@ -286,7 +314,10 @@ class EventStream(
                 colors[problem.id]?.let { problem.copy(color = it) } ?: problem
             }
         val next = if (problems == feedContest.problems) feedContest else feedContest.copy(problems = problems)
-        if (next != state.contest) publish(ContestUpdated(next))
+        if (next != state.contest) {
+            if (inflation != null) next.problems.forEach { palette.problemKey(it) }
+            publish(ContestUpdated(next))
+        }
     }
 
     internal suspend fun recoveriesNeeded(winners: Map<String, Set<String>>): Map<TeamProblem, Long> =
@@ -371,6 +402,7 @@ class EventStream(
         val storedBatch = delivery?.get(BALLOON.BATCH_ID)
         val owner = delivery?.get(BALLOON.VOLUNTEER_ID)
         val delivered = delivery?.get(BALLOON.DELIVERED) ?: false
+        var trackedColor = delivery?.get(BALLOON.STOCK_COLOR)
         if (delivery != null && (owner != null || delivered)) {
             val pickup =
                 when (delivery.get(BALLOON.TRACK_STOCK)) {
@@ -381,7 +413,10 @@ class EventStream(
 
                     false -> null
                 }
-            if (pickup != null) balloonRepository.rememberStockAtPickup(this, pickup)
+            if (pickup != null) {
+                balloonRepository.rememberStockAtPickup(this, pickup)
+                trackedColor = trackedColor ?: pickup.color
+            }
         }
         // The reconciled contest determines FTS, including after a rejudge or a restart with older reservations.
         val batchId =
@@ -392,8 +427,16 @@ class EventStream(
                 else -> activeOrNewBatch(owner)
             }
         if (owner != null && batchId != storedBatch) balloonRepository.setReservedBatch(this, owner, batchId)
+        val login = delivery?.get(VOLUNTEER.LOGIN)
+        val pickupId =
+            if (inflation != null && !delivered && !isFTS && login != null && trackedColor != null) {
+                state.balloons[runId]?.takeIf { it.takenBy == login }?.pickupId ?: UUID.randomUUID().toString()
+            } else {
+                null
+            }
         return this.copy(
-            takenBy = delivery?.get(VOLUNTEER.LOGIN),
+            takenBy = login,
+            pickupId = pickupId,
             batchId = batchId,
             delivered = delivered,
         )
