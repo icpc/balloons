@@ -3,6 +3,7 @@ import { InfoHolder } from '../types';
 import { GlobalError } from '../components/GlobalError';
 import { useCallback, useMemo } from 'react';
 import BatchPanel from '../components/BatchPanel';
+import { DuplicateButton, DuplicateList } from '../components/Duplicates';
 import ProblemList from '../components/ProblemList';
 import BalloonList from '../components/BalloonList';
 import { useSelector } from 'react-redux';
@@ -85,7 +86,10 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   return (
     <main className="balloons-main active-balloons">
       <h2 className="sr-only">{t('balloons.title')}</h2>
-      <div className="contest-name"><strong>{contest.name}</strong></div>
+      <div className="contest-name">
+        <strong>{contest.name}</strong>
+        <DuplicateButton infoHolder={infoHolder} online={online} />
+      </div>
       <BatchPanel contest={contest} infoHolder={infoHolder} />
       <ProblemList contest={contest} balloons={filteredBalloons} />
       <BalloonList
@@ -94,6 +98,7 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
         contest={contest}
         actions={myActions}
       />
+      <DuplicateList infoHolder={infoHolder} online={online} teamMap={teamMap} />
       <BalloonList
         title={t('balloons.firstToSolve')}
         collapsibleId="first-to-solve-balloons"

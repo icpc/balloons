@@ -348,6 +348,28 @@ class EventStreamTest {
         }
 
     @Test
+    fun `concurrent reports share one entry per team and physical color until reset`() =
+        streamTest {
+            startedInbox()
+            val results =
+                coroutineScope {
+                    listOf("#ff0000", "#94161b").map { color ->
+                        async { stream.reportDuplicate("t1", color, "runner") }
+                    }.awaitAll()
+                }
+            assertEquals(setOf(EventStream.ReportResult.CREATED, EventStream.ReportResult.ALREADY_OPEN), results.toSet())
+            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t1", "#0000ff", "runner"))
+            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t2", "#ff0000", "runner"))
+            val reports = snapshot().duplicates
+            assertEquals(3, reports.size)
+            val restarted = Fixture(db, scope)
+            restarted.startedInbox()
+            assertEquals(reports, restarted.snapshot().duplicates)
+            db.module.balloonRepository.truncate()
+            assertTrue(db.module.balloonRepository.duplicateReports().isEmpty())
+        }
+
+    @Test
     fun `subscriber first receives the state with the contest`() =
         streamTest {
             val inbox = inbox()

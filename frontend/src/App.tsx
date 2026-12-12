@@ -14,7 +14,7 @@ import { Provider } from 'react-redux';
 import { store } from './store/store';
 import { useDispatch } from 'react-redux';
 import { setContest } from './store/contestSlice';
-import { updateBalloon, deleteBalloon, setBalloons } from './store/balloonsSlice';
+import { updateBalloon, deleteBalloon, setBalloons, setDuplicates } from './store/balloonsSlice';
 import { WebSocketContext } from './contexts/WebSocketContext';
 import DeliveredBalloons from './pages/DeliveredBalloons';
 import DeliveryMap from './pages/DeliveryMap';
@@ -112,6 +112,9 @@ function AppContent() {
           case 'contestUpdated':
             dispatch(setContest(message.contest));
             break;
+          case 'duplicatesUpdated':
+            dispatch(setDuplicates(message.duplicates));
+            break;
           case 'balloonUpdated':
             dispatch(updateBalloon(message.balloon));
             break;
@@ -124,6 +127,7 @@ function AppContent() {
         const state = message;
         dispatch(setContest(state.contest));
         dispatch(setBalloons(state.balloons));
+        dispatch(setDuplicates(state.duplicates));
       }
     };
 

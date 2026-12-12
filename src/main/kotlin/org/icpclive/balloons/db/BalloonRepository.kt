@@ -1,10 +1,13 @@
 package org.icpclive.balloons.db
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.reactive.awaitFirstOrNull
 import kotlinx.coroutines.reactive.awaitSingle
 import kotlinx.coroutines.withContext
+import org.icpclive.balloons.db.tables.records.DuplicateReportRecord
 import org.icpclive.balloons.db.tables.references.BALLOON
+import org.icpclive.balloons.db.tables.references.DUPLICATE_REPORT
 import org.icpclive.balloons.db.tables.references.INFLATION_BATCH
 import org.icpclive.balloons.db.tables.references.INFLATION_DEFERRAL
 import org.icpclive.balloons.db.tables.references.INFLATION_GUARD
@@ -13,6 +16,7 @@ import org.icpclive.balloons.db.tables.references.INFLATION_STATION
 import org.icpclive.balloons.db.tables.references.INFLATION_STOCK
 import org.icpclive.balloons.db.tables.references.VOLUNTEER
 import org.icpclive.balloons.event.Balloon
+import org.icpclive.balloons.event.DuplicateReport
 import org.icpclive.balloons.inflation.StockAtPickup
 import org.jooq.DSLContext
 import org.jooq.Record
@@ -25,6 +29,29 @@ class BalloonRepository(
     private val jooq: DSLContext,
     private val config: DatabaseConfig,
 ) {
+    private fun DuplicateReportRecord.toReport() = DuplicateReport(id!!, teamId, color, reportedBy)
+
+    suspend fun duplicateReports(): List<DuplicateReport> =
+        jooq.selectFrom(DUPLICATE_REPORT)
+            .orderBy(DUPLICATE_REPORT.ID)
+            .fetchAsync().await().map { it.toReport() }
+
+    suspend fun reportDuplicate(
+        teamId: String,
+        color: String,
+        login: String,
+    ): DuplicateReport =
+        jooq.insertInto(DUPLICATE_REPORT)
+            .set(DUPLICATE_REPORT.TEAM_ID, teamId)
+            .set(DUPLICATE_REPORT.COLOR, color)
+            .set(DUPLICATE_REPORT.REPORTED_BY, login)
+            .returning().awaitSingle().toReport()
+
+    suspend fun resolveDuplicate(id: Long): Boolean =
+        jooq.deleteFrom(DUPLICATE_REPORT)
+            .where(DUPLICATE_REPORT.ID.eq(id))
+            .awaitSingle() > 0
+
     /**
      * @return record containing delivery status (`BALLOON.DELIVERED`) and responsible volunteer login (`VOLUNTEER.LOGIN`)
      */
@@ -239,6 +266,7 @@ class BalloonRepository(
                         db.deleteFrom(INFLATION_STATION).execute()
                         db.deleteFrom(INFLATION_STOCK).execute()
                     }
+                    db.deleteFrom(DUPLICATE_REPORT).execute()
                     db.deleteFrom(BALLOON).execute()
                 }
             }

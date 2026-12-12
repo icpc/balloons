@@ -15,6 +15,14 @@ create table if not exists balloon (
     unique (problem_id, team_id)
 );
 
+create table if not exists duplicate_report (
+    id bigserial not null primary key,
+    team_id varchar(255) not null,
+    color varchar(7) not null,
+    reported_by varchar(255) not null,
+    unique (team_id, color)
+);
+
 create table if not exists secret_key (
     data binary(32) not null
 );

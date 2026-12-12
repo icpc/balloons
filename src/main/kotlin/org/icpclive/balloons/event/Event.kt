@@ -23,6 +23,14 @@ data class ContestUpdated(
 }
 
 @Serializable
+@SerialName("duplicatesUpdated")
+data class DuplicatesUpdated(
+    val duplicates: List<DuplicateReport>,
+) : Event {
+    override fun applyTo(state: State) = state.copy(duplicates = duplicates)
+}
+
+@Serializable
 @SerialName("balloonUpdated")
 data class BalloonUpdated(
     val balloon: Balloon,

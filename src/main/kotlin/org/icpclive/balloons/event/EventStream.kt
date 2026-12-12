@@ -64,7 +64,7 @@ class EventStream(
             withContext(NonCancellable) {
                 balloonRepository.truncate(keepStationSettings = true)
                 replay.restart()
-                state = State(replay.contest, emptyMap())
+                state = State(replay.contest.withBalloonColors(palette), emptyMap())
                 publish(Reload)
                 replay.status()
             }
@@ -86,6 +86,8 @@ class EventStream(
                 delay(250)
             }
         }
+        // Restore reports before the first feed update publishes the initial snapshot.
+        mutex.withLock { state = state.copy(duplicates = balloonRepository.duplicateReports()) }
         cds.buffer(capacity = UNLIMITED).collect { event ->
             when (event) {
                 is RunUpdate -> {
@@ -151,6 +153,35 @@ class EventStream(
             true
         }
     }
+
+    enum class ReportResult { CREATED, ALREADY_OPEN, INVALID }
+
+    suspend fun reportDuplicate(
+        teamId: String,
+        color: String,
+        login: String,
+    ): ReportResult =
+        mutex.withLock {
+            val hex = palette.key(color) ?: return ReportResult.INVALID
+            if (state.contest.teams.none { it.id == teamId } || state.contest.balloonColors.none { it.hex == hex }) {
+                return ReportResult.INVALID
+            }
+            if (state.duplicates.any { it.teamId == teamId && it.color == hex }) return ReportResult.ALREADY_OPEN
+            withContext(NonCancellable) {
+                val report = balloonRepository.reportDuplicate(teamId, hex, login)
+                publish(DuplicatesUpdated(state.duplicates + report))
+                ReportResult.CREATED
+            }
+        }
+
+    suspend fun resolveDuplicate(id: Long): Boolean =
+        mutex.withLock {
+            withContext(NonCancellable) {
+                if (!balloonRepository.resolveDuplicate(id)) return@withContext false
+                publish(DuplicatesUpdated(state.duplicates.filterNot { it.id == id }))
+                true
+            }
+        }
 
     private suspend fun reserveBalloon(
         balloon: Balloon,
@@ -251,7 +282,7 @@ class EventStream(
         }
 
     private suspend fun processContestInfo(contestInfo: ContestInfo) {
-        val newContest = Contest(contestInfo).copy(seats = seats)
+        val newContest = Contest(contestInfo).withBalloonColors(palette).copy(seats = seats)
 
         mutex.withLock {
             if (newContest != state.contest) {

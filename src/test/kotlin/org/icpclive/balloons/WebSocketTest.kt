@@ -2,6 +2,7 @@ package org.icpclive.balloons
 
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.http.HttpStatusCode
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.icpclive.balloons.admin.Role
 import org.junit.jupiter.api.Test
@@ -155,6 +157,50 @@ class WebSocketTest {
                     assertEquals("alice", delivered["takenBy"].text)
                     assertEquals(delivered, carrier.nextMessage().balloon)
                 }
+            }
+        }
+
+    @Test
+    fun `duplicate reports are shared separately and only managers can resolve them`() =
+        apiTest(directory) {
+            val alice = db.tokenFor("alice")
+            val manager = db.tokenFor("manager", Role.MANAGER)
+            val request = """{"teamId":"t1","color":"#FF0000FF"}"""
+            val path = "/api/duplicates"
+            cds.contest()
+            client.webSocket("/api/balloons") {
+                val initial = authenticate(manager)
+                assertEquals(0, initial.getValue("duplicates").jsonArray.size)
+                val colors = initial.getValue("contest").jsonObject.getValue("balloonColors").jsonArray
+                val red = colors.single { it.jsonObject["en"].text == "Red" }.jsonObject
+                assertEquals("A", red.getValue("problems").jsonArray.single().text)
+                cds.run("r1", team = "t1", problem = "A")
+                val balloon = nextMessage().balloon
+                assertEquals(HttpStatusCode.Unauthorized, post(path, request).status)
+                assertEquals(HttpStatusCode.Forbidden, post(path, request, db.tokenFor("pending", Role.PENDING)).status)
+                assertEquals(HttpStatusCode.BadRequest, post(path, request.replace("t1", "t3"), alice).status)
+                assertEquals(HttpStatusCode.BadRequest, post(path, request.replace("#FF0000FF", "#123456"), alice).status)
+                assertEquals(HttpStatusCode.Created, post(path, request, alice).status)
+                val event = nextMessage()
+                assertEquals("duplicatesUpdated", event["type"].text)
+                val report = event.getValue("duplicates").jsonArray.single().jsonObject
+                assertEquals("alice", report["reportedBy"].text)
+                assertEquals("t1", report["teamId"].text)
+                assertEquals(red["hex"], report["color"])
+                assertEquals(HttpStatusCode.Conflict, post(path, request.replace("#FF0000FF", red["hex"].text!!), manager).status)
+                client.webSocket("/api/balloons") {
+                    val snapshot = authenticate(alice)
+                    assertEquals(event["duplicates"], snapshot["duplicates"])
+                    assertEquals(balloon, snapshot.getValue("balloons").jsonObject["r1"])
+                }
+
+                val resolve = "$path/${report["id"].text}/resolve"
+                assertEquals(HttpStatusCode.Forbidden, post(resolve, "", alice).status)
+                assertEquals(HttpStatusCode.NoContent, post(resolve, "", manager).status)
+                assertEquals(0, nextMessage().getValue("duplicates").jsonArray.size)
+                assertEquals(HttpStatusCode.Created, post(path, request, alice).status)
+                assertEquals(HttpStatusCode.NotFound, post(resolve, "", manager).status)
+                assertEquals(1, nextMessage().getValue("duplicates").jsonArray.size)
             }
         }
 

@@ -42,6 +42,12 @@ data class UserInfo(
 )
 
 @Serializable
+private data class DuplicateRequest(
+    val teamId: String,
+    val color: String,
+)
+
+@Serializable
 private data class BatchRequest(
     val count: Int,
     val hall: String? = null,
@@ -98,6 +104,24 @@ fun Route.contestController(
                 val status = eventStream.restartReplay(call.parameters["generation"]!!)
                 if (status == null) call.respond(HttpStatusCode.Conflict) else call.respond(status)
             }
+        }
+        post("/api/duplicates") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
+            val request = call.receive<DuplicateRequest>()
+            val status =
+                when (eventStream.reportDuplicate(request.teamId, request.color, user.login)) {
+                    EventStream.ReportResult.CREATED -> HttpStatusCode.Created
+                    EventStream.ReportResult.ALREADY_OPEN -> HttpStatusCode.Conflict
+                    EventStream.ReportResult.INVALID -> HttpStatusCode.BadRequest
+                }
+            call.respond(status)
+        }
+        post("/api/duplicates/{id}/resolve") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true || user.canManage != true) return@post call.respond(HttpStatusCode.Forbidden)
+            val id = call.parameters["id"]?.toLongOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest)
+            call.respond(if (eventStream.resolveDuplicate(id)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
         }
         get("/api/batches/availability") {
             val user = call.principal<VolunteerPrincipal>()!!.volunteer

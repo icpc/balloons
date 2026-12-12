@@ -46,6 +46,20 @@ export interface Team {
   hall: string | null
 }
 
+export interface BalloonColor {
+  hex: string
+  ru: string
+  en: string
+  problems: string[]
+}
+
+export interface DuplicateReport {
+  id: number
+  teamId: string
+  color: string
+  reportedBy: string
+}
+
 export interface Balloon {
   runId: string
   isFTS: boolean
@@ -71,15 +85,18 @@ export interface Contest {
   name: string
   teams: Team[]
   problems: Problem[]
+  balloonColors: BalloonColor[]
 }
 
 export interface State {
   contest: Contest
   balloons: Record<string, Balloon>
+  duplicates: DuplicateReport[]
 }
 
 export type Event
   = | { type: 'contestUpdated', contest: Contest }
+    | { type: 'duplicatesUpdated', duplicates: DuplicateReport[] }
     | { type: 'balloonUpdated', balloon: Balloon }
     | { type: 'balloonDeleted', runId: string };
 
