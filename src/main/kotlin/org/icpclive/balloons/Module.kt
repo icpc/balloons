@@ -32,6 +32,7 @@ import org.icpclive.balloons.auth.WebSocketAuthenticator
 import org.icpclive.balloons.auth.authController
 import org.icpclive.balloons.auth.installJwt
 import org.icpclive.balloons.db.DatabaseModule
+import org.icpclive.balloons.event.CdsRest
 import org.icpclive.balloons.event.DemoReplay
 import org.icpclive.balloons.event.EventStream
 import org.icpclive.balloons.event.Seat
@@ -52,6 +53,7 @@ fun Application.balloonsModule(
     palette: InflationPalette = InflationPalette.load(),
     seats: List<Seat> = emptyList(),
     demoReplay: DemoReplay? = null,
+    rest: CdsRest? = null,
 ) {
     val (_, secretKeyRepository, volunteerRepository) = database
     val eventStream =
@@ -59,6 +61,7 @@ fun Application.balloonsModule(
             database.balloonRepository,
             cds,
             seats,
+            rest,
             demoReplay,
             database.inflationRepository.takeIf {
                 inflationAccess.enabled

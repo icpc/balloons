@@ -35,6 +35,7 @@ dependencies {
     implementation(libs.bundles.ktor)
     implementation(libs.logback)
     implementation(libs.live.cds)
+    implementation(libs.live.clics.api)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.h2)
     implementation(libs.bundles.jooq)

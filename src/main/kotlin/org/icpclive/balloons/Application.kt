@@ -11,6 +11,7 @@ import io.ktor.server.netty.Netty
 import kotlinx.coroutines.flow.emptyFlow
 import org.icpclive.balloons.db.DatabaseConfig
 import org.icpclive.balloons.db.databaseModule
+import org.icpclive.balloons.event.CdsRest
 import org.icpclive.balloons.event.DemoReplay
 import org.icpclive.balloons.event.loadSeating
 import org.icpclive.balloons.inflation.InflationAccess
@@ -47,10 +48,12 @@ object Application : CliktCommand("balloons") {
         }
 
         val replay = if (balloonSettings.demoReplay) DemoReplay.load(cdsSettings.configDirectory.resolve("replay.json")) else null
-        val cds = if (replay == null) cdsSettings.toFlow().addComputedData() else emptyFlow()
+        var rest: CdsRest? = null
+        val cds = if (replay == null) cdsSettings.toFlow { rest = CdsRest.from(it) }.addComputedData() else emptyFlow()
         val seats = if (replay == null) loadSeating(cdsSettings.configDirectory.resolve("seating.json")) else emptyList()
         val palette = InflationPalette.load(cdsSettings.configDirectory.resolve("inflation-colors.json"))
         val inflationAccess = InflationAccess.load(cdsSettings.configDirectory)
+
         embeddedServer(
             Netty,
             configure = {
@@ -68,6 +71,7 @@ object Application : CliktCommand("balloons") {
                 palette,
                 seats,
                 replay,
+                rest,
             )
         }.start(wait = true)
     }
