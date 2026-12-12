@@ -193,11 +193,22 @@ List the operators in `inflation.json` in the config directory passed to `-c`, t
 
 Only approved accounts with an exact, case-sensitive login match can see the **Inflation** tab, open `/inflation`, and use the station API. The server reads the legacy `operatorLogin` field when `operatorLogins` is absent. A missing file, an empty list or a list of blank logins disables station access.
 
-Sign in on separate devices or browser profiles. Each profile remembers its own numbered station across reloads. New stations start paused. Enter the shared St Petersburg opening stock by physical color once in **Settings**, then press **Resume** on each station.
+Sign in on separate devices or browser profiles. Each profile remembers its own numbered station across reloads. New stations start paused. In **Settings**, enter the shared St Petersburg opening stock by color once. Count only balloons already inflated before you began using the counter. Confirmed batches add to this stock automatically.
+
+### Preparing balloons before the start
+
+1. After the contest feed loads, open **Preparation**. Enter the desired total for each color and click **Start preparation**. If the target is 50 red balloons and 10 are already ready, the stations will share 40. Leave unused colors blank.
+2. The station starting the plan receives its first task automatically. Press **Resume** on any other paused stations to join. Use separate browser profiles for the two inflation desks.
+3. **Preparation** shows progress for both stations. Only confirmed counts become available to carriers. A loss can reopen a completed color until the plan ends. **Edit plan** changes future assignments. Assigned batches remain with their stations. A stale editor must reload the shared plan before saving.
+4. **End preparation** stops new planned assignments on all stations. The server also ends preparation on the contest start event, or on the first balloon request if the feed lacks a start event. If the feed is delayed, end preparation manually at the start. Close each unfinished batch on its original station using **Done**, **Partial batch** or **Release batch** before leaving. Releasing it after the switch does not defer a live request.
+
+After the switch, only real demand triggers work. Handing out a prepared balloon never triggers a refill to the old target. Restarting the server preserves the plan and active batches. Starting a new competition with a fresh database or resetting the contest clears the plan.
+
+### Live assignments
 
 The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from ordinary solves of that color by teams whose `hall` is `spb` in `custom-fields.csv`. The same hall rule applies to the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
 
-**Space** confirms the current batch. **Right Shift + minus** releases it and defers the color on this station for the configured number of completed batches. Use **Restore now** to end a deferral early. **Partial batch** records the actual count. **Undo** reverses the last confirmed quantity and releases its automatically assigned successor only if the free stock covers the correction. **Pause** takes effect after the current batch. A reload restores the current reservation, and a settings change applies to subsequent assignments.
+**Space** confirms the current batch. **Right Shift + minus** releases it and defers the color on this station for the configured number of completed batches. Use **Restore now** to end a deferral early. **Partial batch** records the actual count. **Undo** reverses the last confirmed quantity only if the free stock covers the correction. Undoing a live batch releases its automatically assigned successor. Undoing preparation preserves subsequent assignments and recalculates the remaining demand. **Pause** takes effect after the current batch. A reload restores the current reservation, and a settings change applies to subsequent assignments.
 
 **Loss before pickup.** Open **Queue → Available balloons** on either station. Confirm **Write off 1** next to the correct color. The free count drops by one across both stations. The loss is recorded separately from the opening stock. If the remaining supply already covers demand, no extra work is assigned.
 

@@ -18,6 +18,7 @@ data class InflationBatch(
     val color: String,
     val planned: Int,
     val confirmed: Int,
+    val preparation: Boolean = false,
 )
 
 @Serializable
@@ -30,6 +31,7 @@ data class ColorQueue(
     val deferredFor: Long,
     val free: Long = 0,
     val lost: Long = 0,
+    val target: Int = 0,
 )
 
 @Serializable
@@ -42,6 +44,10 @@ data class InflationView(
     val unassigned: Int,
     val active: List<InflationBatch>,
     val undo: InflationBatch?,
+    val preparing: Boolean,
+    val revision: Long,
+    val contestStarted: Boolean,
+    val contestLoaded: Boolean,
 )
 
 data class DeliveryStock(
@@ -54,6 +60,7 @@ internal class InflationDemand(
     state: State,
     private val palette: InflationPalette,
 ) {
+    val loaded = state.contest.loaded
     val problemColors = state.contest.problems.associate { it.id to palette.problemKey(it) }
     private val spbTeams = state.contest.teams.filter { it.hall == INFLATION_HALL }.mapTo(mutableSetOf()) { it.id }
     private val requests =
@@ -90,17 +97,20 @@ internal class InflationDemand(
         active: List<InflationBatch>,
         deferrals: Map<String, Long>,
         previous: String?,
+        targets: Map<String, Int> = emptyMap(),
     ): List<ColorQueue> {
-        val keys = palette.colors.keys + problemColors.values.filterNotNull() + stock.keys + active.map { it.color } + produced.keys
+        val keys =
+            palette.colors.keys + problemColors.values.filterNotNull() + stock.keys + active.map { it.color } + produced.keys + targets.keys
         val reserved = active.groupingBy { it.color }.fold(0L) { total, batch -> total + batch.planned }
         val oldest = mutableMapOf<String, Duration>()
         return keys.map { key ->
             val times = requests[key].orEmpty()
             val covered = ((stock[key] ?: 0).toLong() + (produced[key] ?: 0) + (reserved[key] ?: 0)).coerceAtLeast(0)
-            val remaining = (times.size - covered).coerceAtLeast(0).toInt()
-            if (remaining > 0) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
+            val target = targets[key] ?: 0
+            val remaining = (maxOf(target, times.size) - covered).coerceAtLeast(0).toInt()
+            if (times.size > covered) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
             val label = palette.label(key)
-            ColorQueue(key, label.ru, label.en, stock[key] ?: 0, remaining, deferrals[key] ?: 0)
+            ColorQueue(key, label.ru, label.en, stock[key] ?: 0, remaining, deferrals[key] ?: 0, target = target)
         }.sortedWith(
             compareByDescending<ColorQueue> { it.remaining }.thenByDescending { it.color == previous }
                 .thenBy { oldest[it.color] }.thenBy { it.color },

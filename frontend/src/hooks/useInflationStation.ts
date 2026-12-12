@@ -4,6 +4,7 @@ export interface ColorQueue {
   color: string
   ru: string
   en: string
+  target: number
   stock: number
   free: number
   lost: number
@@ -15,12 +16,17 @@ export interface InflationBatch {
   id: string
   station: number
   color: string
+  preparation: boolean
   planned: number
   confirmed: number
 }
 
 export interface StationView {
   number: number
+  preparing: boolean
+  contestStarted: boolean
+  contestLoaded: boolean
+  revision: number
   paused: boolean
   batchSize: number
   skipLength: number
@@ -32,6 +38,8 @@ export interface StationView {
 
 type Command
   = | { type: 'sync' | 'pause' | 'resume' }
+    | { type: 'prepare', targets: Record<string, number>, revision: number }
+    | { type: 'endPreparation', revision: number }
     | { type: 'finish', batchId: string, quantity?: number }
     | { type: 'skip' | 'undo', batchId: string }
     | { type: 'restore', color: string }

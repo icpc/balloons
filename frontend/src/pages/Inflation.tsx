@@ -6,11 +6,12 @@ import { GlobalError } from '../components/GlobalError';
 import { newOperationId, useInflationStation } from '../hooks/useInflationStation';
 import InflationSettings, { ColorLabel } from './InflationSettings';
 import './inflation.css';
+import Preparation, { PreparationStatus } from './Preparation';
 
 function Station({ token }: { token: string }) {
   const { t, i18n } = useTranslation();
   const { view, send, busy, offline, error } = useInflationStation(token);
-  const [screen, setScreen] = useState<'board' | 'queue' | 'settings'>('board');
+  const [screen, setScreen] = useState<'board' | 'queue' | 'settings' | 'prep'>('board');
   const [partialId, setPartialId] = useState<string>();
   const [quantity, setQuantity] = useState('');
   const main = useRef<HTMLElement>(null);
@@ -75,6 +76,16 @@ function Station({ token }: { token: string }) {
     return (i18n.language === 'ru' ? item?.ru : item?.en) ?? color;
   };
   const deferred = view?.colors.filter(c => c.remaining > 0 && c.deferredFor > 0) ?? [];
+  const handoff = mine?.preparation && !view?.preparing;
+  const unfinished = view?.active.filter(b => b.preparation && b.station !== view.number) ?? [];
+  function idleMessage() {
+    if (!view?.contestLoaded && !view?.contestStarted) return t('inflation.prepWaiting');
+    if (view?.preparing && view.colors.every(c => c.free >= c.target)) return t('inflation.prepDone');
+    if (view?.paused) return t('inflation.paused');
+    if (deferred.length) return t('inflation.deferredOnly');
+    return t(view?.preparing ? 'inflation.prepOther' : 'inflation.waiting');
+  }
+
   return (
     <main
       ref={main}
@@ -82,7 +93,7 @@ function Station({ token }: { token: string }) {
       aria-label={t('inflation.heading')}
       className={`infl-station ${screen === 'board' ? 'infl-dark' : 'infl-light'}`}
       onKeyDown={(e) => {
-        if (screen === 'settings' || partial || document.hidden || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (screen === 'settings' || screen === 'prep' || partial || document.hidden || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
         if ((e.target as Element).closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
         if (e.code === 'ShiftRight') rightShift.current = true;
         if (!mine || disabled) return;
@@ -102,16 +113,29 @@ function Station({ token }: { token: string }) {
           {view && <span>{t('inflation.station', { n: view.number })}</span>}
         </h1>
         <div className="infl-tools">
+          {view && ((view.contestLoaded && !view.contestStarted) || screen === 'prep') && (
+            <button className="prep-open" aria-pressed={screen === 'prep'} onClick={() => switchScreen(screen === 'prep' ? 'board' : 'prep')}>
+              {t(screen === 'prep' ? 'inflation.board' : 'inflation.prep')}
+            </button>
+          )}
           <button aria-pressed={screen === 'queue'} onClick={() => switchScreen(screen === 'queue' ? 'board' : 'queue')}>{t(screen === 'queue' ? 'inflation.board' : 'inflation.queue')}</button>
           <button aria-pressed={screen === 'settings'} onClick={() => switchScreen(screen === 'settings' ? 'board' : 'settings')}>{t(screen === 'settings' ? 'common.close' : 'inflation.settings')}</button>
         </div>
       </header>
       {(error || offline) && <p role="alert" className="infl-error">{t(offline ? 'inflation.offline' : `inflation.${error}`)}</p>}
       {!view && <p role="status">{t('common.loading')}</p>}
-      {view && (screen === 'settings'
+      {view && screen === 'prep' && <Preparation view={view} send={send} disabled={disabled} close={() => switchScreen('board')} />}
+      {view && screen !== 'prep' && (screen === 'settings'
         ? <InflationSettings view={view} send={send} disabled={disabled} close={() => switchScreen('board')} />
         : (
             <>
+              {view.preparing && <PreparationStatus view={view} />}
+              {handoff && <p className="prep-alert" role="status">{t('inflation.prepHandoff')}</p>}
+              {!view.preparing && !handoff && unfinished.length > 0 && (
+                <p className="prep-alert" role="status">
+                  {t('inflation.prepUnfinished', { stations: unfinished.map(b => t('inflation.station', { n: b.station })).join(', ') })}
+                </p>
+              )}
               {mine && activeColor
                 ? (
                     <section className="infl-task" aria-live="polite" aria-atomic="true">
@@ -119,7 +143,7 @@ function Station({ token }: { token: string }) {
                       <h2><ColorLabel item={activeColor} /></h2>
                     </section>
                   )
-                : <h2 className="infl-idle">{t(view.paused ? 'inflation.paused' : deferred.length ? 'inflation.deferredOnly' : 'inflation.waiting')}</h2>}
+                : <h2 className="infl-idle">{idleMessage()}</h2>}
               {mine && !partial && (
                 <div className="infl-actions">
                   <button className="infl-done" disabled={disabled} onClick={() => finish()}>
@@ -128,7 +152,7 @@ function Station({ token }: { token: string }) {
                     <kbd>{t('inflation.space')}</kbd>
                   </button>
                   <button disabled={disabled} onClick={skip}>
-                    {t('inflation.skip')}
+                    {t(handoff ? 'inflation.prepRelease' : 'inflation.skip')}
                     {' '}
                     <kbd>
                       {t('inflation.rightShift')}
@@ -241,6 +265,7 @@ function Station({ token }: { token: string }) {
                 <button disabled={disabled} onClick={() => act({ type: view.paused ? 'resume' : 'pause' })}>
                   {t(view.paused ? 'inflation.resume' : 'inflation.pause')}
                 </button>
+                {view.preparing && view.paused && !mine && <span>{t('inflation.prepPaused')}</span>}
                 {view.paused && mine && <span>{t('inflation.pauseAfter')}</span>}
                 {view.undo && (
                   <span className="infl-receipt" role="status">

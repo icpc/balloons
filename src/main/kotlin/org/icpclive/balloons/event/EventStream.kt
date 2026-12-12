@@ -40,7 +40,7 @@ class EventStream(
 ) {
     private val seats = demoReplay?.contest?.seats ?: seats.withRows()
     private val awards = rest?.let { AwardResults() }
-    private var feedContest = Contest("", emptyList(), emptyList())
+    private var feedContest = Contest("", emptyList(), emptyList(), loaded = false)
     private var colors = emptyMap<String, String>()
 
     // We maintain current [state] of the contest, and [eventFlow] with updates to that state.
@@ -50,7 +50,7 @@ class EventStream(
     // You should never emit manually to [eventFlow] or update [state]. Always use [publish] while holding [mutex],
     // and hold it across the whole read-DB-write sequence so a slower command can't publish a stale snapshot.
     @Volatile
-    private var state: State = State(Contest("", listOf(), listOf()), mapOf())
+    private var state: State = State(feedContest, emptyMap())
     private val eventFlow = MutableSharedFlow<Pair<State, Event?>>(replay = 1, extraBufferCapacity = Int.MAX_VALUE)
 
     private val mutex = Mutex()
@@ -393,6 +393,8 @@ class EventStream(
         next: State,
         event: Event? = null,
     ) {
+        // Persist the transition under the same mutex even if all station tabs are closed.
+        if (!state.hasStarted && next.hasStarted) inflation?.contestStarted()
         state = next
         eventFlow.emit(state to event)
     }

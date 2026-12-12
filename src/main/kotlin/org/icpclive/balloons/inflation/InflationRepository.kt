@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import org.icpclive.balloons.db.DatabaseConfig
 import org.icpclive.balloons.db.tables.records.InflationBatchRecord
+import org.icpclive.balloons.db.tables.records.InflationPlanRecord
 import org.icpclive.balloons.db.tables.records.InflationStationRecord
 import org.icpclive.balloons.db.tables.references.BALLOON
 import org.icpclive.balloons.event.Balloon
@@ -20,8 +21,10 @@ import org.icpclive.balloons.db.tables.references.INFLATION_BATCH as B
 import org.icpclive.balloons.db.tables.references.INFLATION_DEFERRAL as D
 import org.icpclive.balloons.db.tables.references.INFLATION_GUARD as G
 import org.icpclive.balloons.db.tables.references.INFLATION_LOSS as L
+import org.icpclive.balloons.db.tables.references.INFLATION_PLAN as P
 import org.icpclive.balloons.db.tables.references.INFLATION_STATION as S
 import org.icpclive.balloons.db.tables.references.INFLATION_STOCK as K
+import org.icpclive.balloons.db.tables.references.INFLATION_TARGET as T
 
 @Serializable
 data class InflationCommand(
@@ -33,6 +36,8 @@ data class InflationCommand(
     val batchSize: Int? = null,
     val skipLength: Int? = null,
     val operationId: String? = null,
+    val targets: Map<String, Int>? = null,
+    val revision: Long? = null,
 )
 
 class StationConflict : RuntimeException()
@@ -52,6 +57,21 @@ class InflationRepository(
             }
         }
 
+    internal suspend fun contestStarted() = withStations { db -> markStarted(db, db.fetchSingle(P)) }
+
+    private fun markStarted(
+        db: DSLContext,
+        plan: InflationPlanRecord,
+    ) {
+        if (plan.contestStarted == true) return
+        plan.contestStarted = true
+        if (db.deleteFrom(T).execute() > 0) {
+            db.deleteFrom(D).execute()
+            plan.revision = plan.revision!! + 1
+        }
+        plan.update()
+    }
+
     suspend fun apply(
         stationId: String,
         command: InflationCommand,
@@ -59,12 +79,15 @@ class InflationRepository(
         contest: () -> State,
     ): InflationView =
         withStations { db ->
+            val state = contest()
+            val plan = db.fetchSingle(P)
+            if (state.hasStarted) markStarted(db, plan)
             val station =
                 db.fetchOne(S, S.ID.eq(stationId)) ?: run {
                     db.insertInto(S).set(S.ID, stationId).execute()
                     db.fetchSingle(S, S.ID.eq(stationId))
                 }
-            StationSession(db, station, palette, InflationDemand(contest(), palette)).apply(command)
+            StationSession(db, station, palette, InflationDemand(state, palette), plan).apply(command)
         }
 
     // The physical balloon is gone. Reopen the request and charge the original color atomically.
@@ -146,9 +169,9 @@ private class InflationSupply(
 }
 
 private fun DSLContext.activeBatches(): List<InflationBatch> =
-    select(B.ID, S.NUMBER, B.COLOR, B.PLANNED).from(B).join(S).on(S.ID.eq(B.STATION_ID))
+    select(B.ID, S.NUMBER, B.COLOR, B.PLANNED, B.PREPARATION).from(B).join(S).on(S.ID.eq(B.STATION_ID))
         .where(B.STATUS.eq("active")).orderBy(S.NUMBER).fetch {
-            InflationBatch(it.value1()!!, it.value2()!!, it.value3()!!, it.value4()!!, 0)
+            InflationBatch(it.value1()!!, it.value2()!!, it.value3()!!, it.value4()!!, 0, it.value5()!!)
         }
 
 private fun DSLContext.deferrals(station: InflationStationRecord): Map<String, Long> =
@@ -160,9 +183,38 @@ private class StationSession(
     private val station: InflationStationRecord,
     private val palette: InflationPalette,
     private val demand: InflationDemand,
+    private val plan: InflationPlanRecord,
 ) {
     private val number = checkNotNull(station.number)
     private val now = OffsetDateTime.now(ZoneOffset.UTC)
+
+    private var targets = db.selectFrom(T).fetch().associate { it.color to it.quantity }
+    private val preparing get() = targets.isNotEmpty()
+
+    private fun replaceTargets(next: Map<String, Int>) {
+        db.deleteFrom(T).execute()
+        for ((key, count) in next) {
+            db.insertInto(T, T.COLOR, T.QUANTITY).values(key, count).execute()
+        }
+        // Skipping a preparation color must not postpone the first live delivery.
+        if (next.isEmpty()) db.deleteFrom(D).execute()
+        targets = next
+        plan.revision = plan.revision!! + 1
+    }
+
+    private fun prepare(command: InflationCommand) {
+        if (!demand.loaded || plan.contestStarted == true || command.revision != plan.revision) throw StationConflict()
+        val next = mutableMapOf<String, Int>()
+        for ((value, count) in requireNotNull(command.targets)) {
+            val key = requireNotNull(palette.key(value))
+            require(key in palette.colors || key in demand.problemColors.values || key in targets)
+            require(count >= 0 && next.put(key, count) == null)
+        }
+        val positive = next.filterValues { it > 0 }
+        require(positive.isNotEmpty())
+        if (!preparing) station.paused = false
+        replaceTargets(positive)
+    }
 
     private fun activeBatch(id: String?): InflationBatchRecord {
         val batch = id?.let { db.fetchOne(B, B.ID.eq(it).and(B.STATION_ID.eq(station.id)).and(B.STATUS.eq("active"))) }
@@ -176,17 +228,20 @@ private class StationSession(
         val id = UUID.randomUUID().toString()
         db.insertInto(B)
             .set(B.ID, id).set(B.STATION_ID, station.id)
-            .set(B.COLOR, color).set(B.PLANNED, count).set(B.STARTED_AT, now).set(B.STATUS, "active").execute()
+            .set(B.COLOR, color).set(B.PLANNED, count).set(B.PREPARATION, preparing)
+            .set(B.STARTED_AT, now).set(B.STATUS, "active").execute()
         station.lastColor = color
-        return InflationBatch(id, number, color, count, 0)
+        return InflationBatch(id, number, color, count, 0, preparing)
     }
 
     private fun finish(command: InflationCommand) {
         val batch = activeBatch(command.batchId)
         if (command.type == "skip") {
-            val after = station.completed!! + station.skipLength!!
-            db.insertInto(D, D.STATION_ID, D.COLOR, D.RESUME_AFTER).values(station.id, batch.color, after)
-                .onDuplicateKeyUpdate().set(D.RESUME_AFTER, after).execute()
+            if (batch.preparation != true || preparing) {
+                val after = station.completed!! + station.skipLength!!
+                db.insertInto(D, D.STATION_ID, D.COLOR, D.RESUME_AFTER).values(station.id, batch.color, after)
+                    .onDuplicateKeyUpdate().set(D.RESUME_AFTER, after).execute()
+            }
             batch.status = "skipped"
             station.undoId = null
         } else {
@@ -205,14 +260,16 @@ private class StationSession(
         if (id == null || id != station.undoId) throw StationConflict()
         val done = db.fetchSingle(B, B.ID.eq(id).and(B.STATION_ID.eq(station.id)).and(B.STATUS.eq("done")))
         if ((InflationSupply(db).free(demand)[done.color] ?: 0L) < done.confirmed!!) throw StationConflict()
-        // Release the automatically offered successor and restore just the quantity that was counted.
-        db.update(B).set(B.STATUS, "released").set(B.ENDED_AT, now)
-            .where(B.STATION_ID.eq(station.id).and(B.STATUS.eq("active"))).execute()
+        // Never displace a live order or recreate a preparation task after the switch.
+        if (done.preparation != true) {
+            db.update(B).set(B.STATUS, "released").set(B.ENDED_AT, now)
+                .where(B.STATION_ID.eq(station.id).and(B.STATUS.eq("active"))).execute()
+            start(done.color, done.confirmed!!)
+        }
         done.status = "undone"
         done.update()
         station.completed = station.completed!! - 1
         station.undoId = null
-        start(done.color, done.confirmed!!)
     }
 
     private fun color(command: InflationCommand): String = requireNotNull(palette.key(command.color))
@@ -245,6 +302,15 @@ private class StationSession(
 
     fun apply(command: InflationCommand): InflationView {
         when (command.type) {
+            "prepare" -> {
+                prepare(command)
+            }
+
+            "endPreparation" -> {
+                if (!preparing || command.revision != plan.revision) throw StationConflict()
+                replaceTargets(emptyMap())
+            }
+
             "sync" -> { /* An idle, running station may receive its next batch below. */ }
 
             "pause" -> {
@@ -289,9 +355,9 @@ private class StationSession(
         val active = db.activeBatches().toMutableList()
         val deferrals = db.deferrals(station)
 
-        fun queue() = demand.queue(supply.stock, supply.netProduced, active, deferrals, station.lastColor)
+        fun queue() = demand.queue(supply.stock, supply.netProduced, active, deferrals, station.lastColor, targets)
         var colors = queue()
-        if (station.paused == false && active.none { it.station == number }) {
+        if (demand.loaded && station.paused == false && active.none { it.station == number }) {
             val next = colors.firstOrNull { it.remaining > 0 && it.deferredFor == 0L }
             if (next != null) {
                 val count = minOf(station.batchSize!!, next.remaining)
@@ -300,12 +366,26 @@ private class StationSession(
             }
         }
         if (station.touched()) station.update()
+        if (plan.touched()) plan.update()
         val undo =
             station.undoId?.let {
                 db.fetchOne(B, B.ID.eq(it))
-            }?.let { InflationBatch(it.id, number, it.color, it.planned, it.confirmed!!) }
+            }?.let { InflationBatch(it.id, number, it.color, it.planned, it.confirmed!!, it.preparation!!) }
         val free = supply.free(demand)
         val rows = colors.map { it.copy(free = free[it.color] ?: 0L, lost = supply.lost[it.color] ?: 0L) }
-        return InflationView(number, station.paused!!, station.batchSize!!, station.skipLength!!, rows, demand.unassigned, active, undo)
+        return InflationView(
+            number,
+            station.paused!!,
+            station.batchSize!!,
+            station.skipLength!!,
+            rows,
+            demand.unassigned,
+            active,
+            undo,
+            preparing,
+            plan.revision!!,
+            plan.contestStarted!!,
+            demand.loaded,
+        )
     }
 }
