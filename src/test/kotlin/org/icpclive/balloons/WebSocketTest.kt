@@ -205,6 +205,37 @@ class WebSocketTest {
         }
 
     @Test
+    fun `one submission publishes all new colors together and leaves existing reports intact`() =
+        apiTest(directory) {
+            val alice = db.tokenFor("alice")
+            val bob = db.tokenFor("bob")
+            val path = "/api/duplicates"
+            val request = """{"teamId":"t1","colors":["#ff0000","#0000ff","#94161b"]}"""
+            cds.contest()
+            client.webSocket("/api/balloons") {
+                authenticate(bob)
+                assertEquals(HttpStatusCode.BadRequest, post(path, """{"teamId":"t1","colors":[]}""", alice).status)
+                assertEquals(HttpStatusCode.BadRequest, post(path, request.replace("#0000ff", "#123456"), alice).status)
+                assertEquals(emptyList(), db.module.balloonRepository.duplicateReports())
+
+                val created = post(path, request, alice)
+                assertEquals(HttpStatusCode.Created, created.status)
+                assertEquals("""{"added":2,"alreadyOpen":0}""".toJson(), created.json())
+                val first = nextMessage().getValue("duplicates").jsonArray
+                assertEquals(listOf("#94161b", "#1f51c6"), first.map { it.jsonObject["color"].text })
+                assertEquals(HttpStatusCode.Conflict, post(path, request, bob).status)
+
+                val mixed = post(path, request.replace("#0000ff", "#ffff00"), bob)
+                assertEquals(HttpStatusCode.Created, mixed.status)
+                assertEquals("""{"added":1,"alreadyOpen":1}""".toJson(), mixed.json())
+                val reports = nextMessage().getValue("duplicates").jsonArray
+                assertEquals(first.toList(), reports.take(2))
+                assertEquals(listOf("alice", "alice", "bob"), reports.map { it.jsonObject["reportedBy"].text })
+                assertEquals("#f2df3c", reports.last().jsonObject["color"].text)
+            }
+        }
+
+    @Test
     fun `dropped balloon becomes free again`() =
         apiTest(directory) {
             val token = db.tokenFor("alice")

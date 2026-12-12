@@ -180,7 +180,7 @@ For Saint Petersburg, copy `release-archive/examples/seating.json` into the cont
 
 On the queue page, available first-to-solve (FTS) balloons have a separate collapsible list. Volunteers claim and deliver them individually. The regular queue and batch picker exclude FTS balloons.
 
-To report an extra balloon, press **Duplicate** next to the contest name, enter the table number shown in the queue, choose the balloon color and press **Send report**. If several teams share a number, select the team by hall and name. The **Duplicates** list updates live and follows the hall filter. Reports leave deliveries, batch selection and stock unchanged.
+To report extra balloons, press **Duplicate** next to the contest name, enter the table number shown in the queue, select one or more colors and press **Send report**. If several teams share a number, select the team by hall and name. Each new color gets a separate entry in **Duplicates**. Colors already reported for that team are skipped. The list updates live and follows the hall filter. Reports leave deliveries, batch selection and stock unchanged.
 
 Only one report per team and physical color can be open at a time. Managers can press **Resolve** to remove a report from the list. Open reports survive a server restart in a live contest. Resetting the contest or restarting a demo replay clears them.
 

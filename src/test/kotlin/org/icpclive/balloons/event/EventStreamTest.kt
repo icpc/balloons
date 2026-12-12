@@ -355,12 +355,12 @@ class EventStreamTest {
             stream.updateColors(mapOf("B" to "#123456"))
             val updated = (messages.next().event as ContestUpdated).contest
             assertEquals(listOf("B"), updated.balloonColors.single { it.hex == "#123456" }.problems)
-            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t1", "#123456", "alice"))
+            assertEquals(DuplicateResult(1, 0), stream.reportDuplicates("t1", listOf("#123456"), "alice"))
             stream.updateColors(mapOf("B" to "#fe0000"))
             val current = snapshot()
             assertEquals(listOf("A", "B"), current.contest.balloonColors.single { it.hex == "#94161b" }.problems)
             assertEquals("#123456", current.duplicates.single().color)
-            assertEquals(EventStream.ReportResult.INVALID, stream.reportDuplicate("t2", "#123456", "alice"))
+            assertNull(stream.reportDuplicates("t2", listOf("#123456"), "alice"))
         }
 
     @Test
@@ -369,15 +369,15 @@ class EventStreamTest {
             startedInbox()
             val results =
                 coroutineScope {
-                    listOf("#ff0000", "#94161b").map { color ->
-                        async { stream.reportDuplicate("t1", color, "runner") }
+                    listOf(listOf("#ff0000", "#0000ff"), listOf("#94161b", "#ffff00")).map { colors ->
+                        async { stream.reportDuplicates("t1", colors, "runner") }
                     }.awaitAll()
                 }
-            assertEquals(setOf(EventStream.ReportResult.CREATED, EventStream.ReportResult.ALREADY_OPEN), results.toSet())
-            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t1", "#0000ff", "runner"))
-            assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t2", "#ff0000", "runner"))
+            assertEquals(setOf(DuplicateResult(2, 0), DuplicateResult(1, 1)), results.toSet())
+            assertEquals(DuplicateResult(0, 2), stream.reportDuplicates("t1", listOf("#ff0000", "#0000ff"), "runner"))
+            assertEquals(DuplicateResult(1, 0), stream.reportDuplicates("t2", listOf("#ff0000"), "runner"))
             val reports = snapshot().duplicates
-            assertEquals(3, reports.size)
+            assertEquals(4, reports.size)
             val restarted = Fixture(db, scope)
             restarted.startedInbox()
             assertEquals(reports, restarted.snapshot().duplicates)

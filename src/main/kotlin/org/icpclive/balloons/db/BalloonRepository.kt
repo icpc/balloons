@@ -39,16 +39,14 @@ class BalloonRepository(
             .orderBy(DUPLICATE_REPORT.ID)
             .fetchAsync().await().map { it.toReport() }
 
-    suspend fun reportDuplicate(
+    suspend fun reportDuplicates(
         teamId: String,
-        color: String,
+        colors: List<String>,
         login: String,
-    ): DuplicateReport =
-        jooq.insertInto(DUPLICATE_REPORT)
-            .set(DUPLICATE_REPORT.TEAM_ID, teamId)
-            .set(DUPLICATE_REPORT.COLOR, color)
-            .set(DUPLICATE_REPORT.REPORTED_BY, login)
-            .returning().awaitSingle().toReport()
+    ): List<DuplicateReport> =
+        jooq.insertInto(DUPLICATE_REPORT, DUPLICATE_REPORT.TEAM_ID, DUPLICATE_REPORT.COLOR, DUPLICATE_REPORT.REPORTED_BY)
+            .valuesOfRows(colors.map { row(teamId, it, login) })
+            .returning().fetchAsync().await().map { it.toReport() }
 
     suspend fun resolveDuplicate(id: Long): Boolean =
         jooq.deleteFrom(DUPLICATE_REPORT)

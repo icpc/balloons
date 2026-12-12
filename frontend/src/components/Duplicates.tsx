@@ -40,7 +40,7 @@ function DuplicateForm({ infoHolder, online, onClose, onSent }: Props & {
   const hall = useSelector((state: RootState) => state.hall.selectedHall);
   const [number, setNumber] = useState('');
   const [choice, setChoice] = useState('');
-  const [color, setColor] = useState('');
+  const [colors, setColors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const visible = teams.filter(team => !hall || team.hall === hall);
@@ -48,25 +48,27 @@ function DuplicateForm({ infoHolder, online, onClose, onSent }: Props & {
   const matches = visible.filter(team => team.displayName === place);
   const unknown = place && !visible.some(team => team.displayName.startsWith(place));
   const team = matches.length === 1 ? matches[0] : matches.find(team => team.id === choice);
-  const selected = balloonColors.find(item => item.hex === color);
+  const selected = colors.filter(hex => balloonColors.some(item => item.hex === hex));
+  const canSubmit = online && !busy && team && selected.length > 0;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || !online || !team || !selected) return;
+    if (!canSubmit) return;
     setBusy(true);
     setError('');
     try {
       const response = await fetch('/api/duplicates', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${infoHolder.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ teamId: team.id, color }),
+        body: JSON.stringify({ teamId: team.id, colors: selected }),
       });
       if (response.status === 409) {
         setError(t('duplicates.alreadyOpen'));
         return;
       }
       if (!response.ok) throw Error();
-      onSent(t('duplicates.sent', { place: team.displayName }));
+      const { added, alreadyOpen } = await response.json() as { added: number, alreadyOpen: number };
+      onSent(t(alreadyOpen ? 'duplicates.partlySent' : 'duplicates.sent', { place: team.displayName, added, alreadyOpen }));
     } catch {
       setError(t('duplicates.failed'));
     } finally {
@@ -114,18 +116,18 @@ function DuplicateForm({ infoHolder, online, onClose, onSent }: Props & {
               </div>
             )}
         <fieldset disabled={busy}>
-          <legend>{t('duplicates.color')}</legend>
+          <legend>{t('duplicates.colors')}</legend>
           <div className="duplicate-options">
             {balloonColors.map(item => (
               <label key={item.hex}>
                 <input
-                  type="radio"
+                  type="checkbox"
                   name="color"
                   value={item.hex}
-                  required
-                  checked={color === item.hex}
-                  onChange={() => {
-                    setColor(item.hex);
+                  checked={colors.includes(item.hex)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setColors(current => checked ? [...current, item.hex] : current.filter(hex => hex !== item.hex));
                     setError('');
                   }}
                 />
@@ -135,8 +137,9 @@ function DuplicateForm({ infoHolder, online, onClose, onSent }: Props & {
           </div>
         </fieldset>
         {(!online || error) && <p role="alert" className="form-error">{online ? error : t('connection.lost')}</p>}
-        <button className="batch-primary" disabled={busy || !online || !team || !selected}>
+        <button className="batch-primary" disabled={!canSubmit}>
           {t('duplicates.send')}
+          {selected.length > 0 && ` · ${selected.length}`}
         </button>
       </form>
     </Modal>

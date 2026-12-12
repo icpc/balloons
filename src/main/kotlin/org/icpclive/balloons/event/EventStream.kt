@@ -159,23 +159,22 @@ class EventStream(
         }
     }
 
-    enum class ReportResult { CREATED, ALREADY_OPEN, INVALID }
-
-    suspend fun reportDuplicate(
+    suspend fun reportDuplicates(
         teamId: String,
-        color: String,
+        colors: List<String>,
         login: String,
-    ): ReportResult =
+    ): DuplicateResult? =
         mutex.withLock {
-            val hex = palette.key(color) ?: return ReportResult.INVALID
-            if (state.contest.teams.none { it.id == teamId } || state.contest.balloonColors.none { it.hex == hex }) {
-                return ReportResult.INVALID
-            }
-            if (state.duplicates.any { it.teamId == teamId && it.color == hex }) return ReportResult.ALREADY_OPEN
+            if (colors.isEmpty() || state.contest.teams.none { it.id == teamId }) return null
+            val selected = colors.map { palette.key(it) ?: return null }.distinct()
+            if (selected.any { hex -> state.contest.balloonColors.none { it.hex == hex } }) return null
+            val open = state.duplicates.filter { it.teamId == teamId }.map { it.color }.toSet()
+            val fresh = selected.filterNot { it in open }
+            if (fresh.isEmpty()) return DuplicateResult(0, selected.size)
             withContext(NonCancellable) {
-                val report = balloonRepository.reportDuplicate(teamId, hex, login)
-                publish(DuplicatesUpdated(state.duplicates + report))
-                ReportResult.CREATED
+                val reports = balloonRepository.reportDuplicates(teamId, fresh, login)
+                publish(DuplicatesUpdated(state.duplicates + reports))
+                DuplicateResult(reports.size, selected.size - fresh.size)
             }
         }
 

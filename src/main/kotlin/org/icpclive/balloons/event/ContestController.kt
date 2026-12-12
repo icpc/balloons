@@ -46,7 +46,14 @@ data class UserInfo(
 @Serializable
 private data class DuplicateRequest(
     val teamId: String,
-    val color: String,
+    val colors: List<String> = emptyList(),
+    val color: String? = null, // Older clients submit one color.
+)
+
+@Serializable
+data class DuplicateResult(
+    val added: Int,
+    val alreadyOpen: Int,
 )
 
 @Serializable
@@ -135,13 +142,11 @@ fun Route.contestController(
             val user = call.principal<VolunteerPrincipal>()!!.volunteer
             if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)
             val request = call.receive<DuplicateRequest>()
-            val status =
-                when (eventStream.reportDuplicate(request.teamId, request.color, user.login)) {
-                    EventStream.ReportResult.CREATED -> HttpStatusCode.Created
-                    EventStream.ReportResult.ALREADY_OPEN -> HttpStatusCode.Conflict
-                    EventStream.ReportResult.INVALID -> HttpStatusCode.BadRequest
-                }
-            call.respond(status)
+            val colors = request.colors + listOfNotNull(request.color)
+            val result =
+                eventStream.reportDuplicates(request.teamId, colors, user.login)
+                    ?: return@post call.respond(HttpStatusCode.BadRequest)
+            call.respond(if (result.added == 0) HttpStatusCode.Conflict else HttpStatusCode.Created, result)
         }
         post("/api/duplicates/{id}/resolve") {
             val user = call.principal<VolunteerPrincipal>()!!.volunteer

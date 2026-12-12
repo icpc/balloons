@@ -98,7 +98,7 @@ class DemoReplayTest {
                 val deliveryId = assertNotNull(stream.snapshot().balloons[id]?.batchId)
                 assertTrue(stream.deliverBatch(deliveryId, user, "runner"))
                 station(InflationCommand("settings", batchSize = 20, skipLength = 7))
-                assertEquals(EventStream.ReportResult.CREATED, stream.reportDuplicate("t2", "#ffc0cb", "runner"))
+                assertEquals(DuplicateResult(1, 0), stream.reportDuplicates("t2", listOf("#ffc0cb"), "runner"))
 
                 val fresh = assertNotNull(stream.restartReplay(initial.generation))
                 assertNotEquals(initial.generation, fresh.generation)
