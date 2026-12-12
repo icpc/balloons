@@ -119,7 +119,6 @@ internal class InflationDemand(
         state.balloons.values.asSequence()
             .filter { !it.isFTS && it.teamId in spbTeams }
             .groupBy { problemColors[it.problemId] }
-    val unassigned = requests[null]?.size ?: 0
 
     // Old delivery rows may have neither a recorded color nor a batch. The feed identifies ordinary manual pickups.
     private val legacyIssued by lazy {
@@ -131,6 +130,8 @@ internal class InflationDemand(
         problem: String,
         batched: Boolean,
     ): String? = if (team in spbTeams && (batched || (team to problem) in legacyIssued)) problemColors[problem] else null
+
+    fun unassigned(issued: Set<Pair<String, String>>): Int = requests[null].orEmpty().count { (it.teamId to it.problemId) !in issued }
 
     fun free(
         stock: Map<String, Int>,
@@ -145,19 +146,21 @@ internal class InflationDemand(
 
     fun queue(
         stock: Map<String, Int>,
-        produced: Map<String, Long>,
+        free: Map<String, Long>,
+        issued: Set<Pair<String, String>>,
         active: List<InflationBatch>,
         deferrals: Map<String, Long>,
         previous: String?,
     ): List<ColorQueue> {
-        val keys = palette.colors.keys + problemColors.values.filterNotNull() + stock.keys + active.map { it.color } + produced.keys
+        val keys = palette.colors.keys + free.keys + active.map { it.color }
         val reserved = active.groupingBy { it.color }.fold(0L) { total, batch -> total + batch.planned }
         val oldest = mutableMapOf<String, Duration>()
         return keys.map { key ->
-            val times = requests[key].orEmpty()
-            val covered = (stock[key] ?: 0).toLong() + (produced[key] ?: 0) + (reserved[key] ?: 0)
-            val remaining = (times.size - covered).coerceAtLeast(0).toInt()
-            if (remaining > 0) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
+            // A recalled solve can disappear from demand while its balloon still uses stock.
+            val pending = requests[key].orEmpty().filterNot { (it.teamId to it.problemId) in issued }
+            val covered = (free[key] ?: 0) + (reserved[key] ?: 0)
+            val remaining = if (pending.isEmpty()) 0 else (pending.size - covered).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+            if (remaining > 0) oldest[key] = pending.sortedBy { it.time }[covered.coerceAtLeast(0).toInt()].time
             val label = palette.label(key)
             ColorQueue(key, label.ru, label.en, stock[key] ?: 0, remaining, deferrals[key] ?: 0)
         }.sortedWith(

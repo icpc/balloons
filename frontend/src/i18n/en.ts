@@ -31,8 +31,17 @@ export default {
   navigation: {
     queue: 'Queue',
     delivered: 'Delivered',
+    deliveryMap: 'Delivery map',
     standings: 'Standings',
     volunteers: 'Volunteers',
+  },
+  deliveryMap: {
+    title: 'Balloons delivered by table',
+    hint: 'Each dot is one delivered balloon. Select a table to check colors and problems.',
+    total: 'Delivered · {{n}}',
+    unknown: 'No color',
+    unmapped: 'Tables off the map',
+    noSeats: 'No seating plan is available for this hall.',
   },
   demo: {
     title: 'Demo replay',
@@ -119,6 +128,7 @@ export default {
     inProgress: 'In progress',
     actions: {
       done: 'Done',
+      doneAt: 'Done, problem {{problem}} at table {{place}}',
       drop: 'Drop',
       take: 'Take',
     },

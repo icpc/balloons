@@ -17,6 +17,7 @@ import { setContest } from './store/contestSlice';
 import { updateBalloon, deleteBalloon, setBalloons } from './store/balloonsSlice';
 import { WebSocketContext } from './contexts/WebSocketContext';
 import DeliveredBalloons from './pages/DeliveredBalloons';
+import DeliveryMap from './pages/DeliveryMap';
 import Standings from './pages/Standings';
 import Inflation from './pages/Inflation';
 import ConnectionStatus from './components/ConnectionStatus';
@@ -206,6 +207,7 @@ function AppContent() {
       <Routes>
         <Route path="/" element={<ActiveBalloons infoHolder={infoHolder} />} />
         <Route path="/delivered" element={<DeliveredBalloons infoHolder={infoHolder} />} />
+        <Route path="/delivery-map" element={<DeliveryMap infoHolder={infoHolder} />} />
         <Route path="/inflation" element={<Inflation infoHolder={infoHolder} />} />
         <Route path="/standings" element={<Standings infoHolder={infoHolder} />} />
         <Route path="/volunteers" element={<Volunteers infoHolder={infoHolder} />} />

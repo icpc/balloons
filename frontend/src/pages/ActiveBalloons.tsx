@@ -22,7 +22,8 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   const ws = useWebSocket();
   const contest = useSelector((state: RootState) => state.contest);
   const filteredBalloons = useFilteredBalloons();
-  const { teamMap } = useContestMaps(contest);
+  const { teamMap, problemsMap } = useContestMaps(contest);
+  const online = ws?.readyState === WebSocket.OPEN;
 
   const myBalloons = useMemo(() => {
     return filteredBalloons
@@ -44,27 +45,42 @@ const BalloonsView = ({ infoHolder }: { infoHolder: InfoHolder }) => {
     return filteredBalloons.filter(balloon => balloon.takenBy !== null && !balloon.delivered);
   }, [filteredBalloons]);
 
-  const send = useCallback((type: Command['type'], runId: string) => {
-    ws?.send(JSON.stringify({ type, runId }));
+  const send = useCallback((command: Command) => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(command));
   }, [ws]);
 
-  const myActions = useCallback((balloon: Balloon) => (
+  const myActions = useCallback(({ runId }: Balloon) => (
     <>
-      <a onClick={() => send('deliverBalloon', balloon.runId)}>{t('balloons.actions.done')}</a>
-      <a onClick={() => send('dropBalloon', balloon.runId)}>{t('balloons.actions.drop')}</a>
+      <a onClick={() => send({ type: 'deliverBalloon', runId })}>{t('balloons.actions.done')}</a>
+      <a onClick={() => send({ type: 'dropBalloon', runId })}>{t('balloons.actions.drop')}</a>
     </>
   ), [send, t]);
 
-  const queuedActions = useCallback((balloon: Balloon) => (
-    <a onClick={() => send('takeBalloon', balloon.runId)}>{t('balloons.actions.take')}</a>
+  const queuedActions = useCallback(({ runId }: Balloon) => (
+    <a onClick={() => send({ type: 'takeBalloon', runId })}>{t('balloons.actions.take')}</a>
   ), [send, t]);
 
-  const takenActions = useCallback((balloon: Balloon) => (
-    <span>
-      {t('balloons.carriedBy')}
-      {balloon.takenBy}
-    </span>
-  ), [t]);
+  const takenActions = useCallback(({ runId, takenBy, problemId, teamId }: Balloon) => (
+    <div className="in-progress-actions">
+      {infoHolder.info.canManage && takenBy !== null && (
+        <button
+          type="button"
+          disabled={!online}
+          aria-label={t('balloons.actions.doneAt', {
+            problem: problemsMap[problemId]?.alias ?? problemId,
+            place: teamMap[teamId]?.displayName ?? teamId,
+          })}
+          onClick={() => send({ type: 'deliverBalloon', runId, onBehalfOf: takenBy })}
+        >
+          {t('balloons.actions.done')}
+        </button>
+      )}
+      <span>
+        {t('balloons.carriedBy')}
+        {takenBy}
+      </span>
+    </div>
+  ), [infoHolder.info.canManage, online, problemsMap, send, t, teamMap]);
 
   return (
     <main className="balloons-main active-balloons">

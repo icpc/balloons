@@ -71,39 +71,47 @@ class InflationRepository(
     ): DeliveryStock =
         withStations { db ->
             val demand = InflationDemand(state, palette)
-            val supply = InflationSupply(db)
-            val ranks = if (includeQueue) supply.queueRanks(demand) else emptyMap()
-            val issued = db.issuedByColor(demand)
-            DeliveryStock(demand.free(supply.stock, supply.produced, issued), ranks, demand.problemColors)
+            val supply = InflationSupply(db, demand)
+            val ranks = if (includeQueue) supply.queueRanks() else emptyMap()
+            DeliveryStock(supply.free, ranks, demand.problemColors)
         }
 }
 
-private fun DSLContext.issuedByColor(demand: InflationDemand): Map<String, Int> =
+private fun DSLContext.issuedBalloons(demand: InflationDemand): Map<Pair<String, String>, String?> =
     select(BALLOON.TEAM_ID, BALLOON.PROBLEM_ID, BALLOON.TRACK_STOCK, BALLOON.STOCK_COLOR, BALLOON.BATCH_ID).from(BALLOON)
         .where(BALLOON.VOLUNTEER_ID.isNotNull.or(BALLOON.DELIVERED.eq(true)))
-        .and(BALLOON.TRACK_STOCK.isDistinctFrom(false))
-        .fetch { row ->
+        .fetchMap({ row -> row[BALLOON.TEAM_ID]!! to row[BALLOON.PROBLEM_ID]!! }) { row ->
             val problem = row[BALLOON.PROBLEM_ID]!!
-            if (row[BALLOON.TRACK_STOCK] == true) {
-                row[BALLOON.STOCK_COLOR] ?: demand.problemColors[problem]
-            } else {
-                demand.legacyColor(row[BALLOON.TEAM_ID]!!, problem, row[BALLOON.BATCH_ID] != null)
+            when (row[BALLOON.TRACK_STOCK]) {
+                true -> row[BALLOON.STOCK_COLOR] ?: demand.problemColors[problem]
+                false -> null
+                null -> demand.legacyColor(row[BALLOON.TEAM_ID]!!, problem, row[BALLOON.BATCH_ID] != null)
             }
-        }.filterNotNull().groupingBy { it }.eachCount()
+        }
 
 private class InflationSupply(
     private val db: DSLContext,
+    private val demand: InflationDemand,
 ) {
-    val stock = db.select(K.COLOR, K.QUANTITY).from(K).fetch().associate { it.value1()!! to it.value2()!! }
-    val produced =
+    private val stock = db.select(K.COLOR, K.QUANTITY).from(K).fetch().associate { it.value1()!! to it.value2()!! }
+    private val produced =
         db.select(B.COLOR, DSL.sum(B.CONFIRMED)).from(B).where(B.STATUS.eq("done")).groupBy(B.COLOR)
             .fetch().associate { it.value1()!! to it.value2()!!.toLong() }
+    private val issued = db.issuedBalloons(demand)
+    val free = demand.free(stock, produced, issued.values.filterNotNull().groupingBy { it }.eachCount())
+    val unassigned: Int get() = demand.unassigned(issued.keys)
 
-    fun queueRanks(demand: InflationDemand): Map<String, Int> {
+    fun queue(
+        active: List<InflationBatch>,
+        deferrals: Map<String, Long>,
+        previous: String?,
+    ): List<ColorQueue> = demand.queue(stock, free, issued.keys, active, deferrals, previous)
+
+    fun queueRanks(): Map<String, Int> {
         val active = db.activeBatches()
         val ranks = active.associate { it.color to 0 }.toMutableMap()
         for (station in db.selectFrom(S).where(S.PAUSED.eq(false)).fetch()) {
-            val queue = demand.queue(stock, produced, active, db.deferrals(station), station.lastColor)
+            val queue = queue(active, db.deferrals(station), station.lastColor)
             queue.asSequence().filter { it.remaining > 0 && it.deferredFor == 0L }.forEachIndexed { index, row ->
                 ranks.merge(row.color, index + 1, ::minOf)
             }
@@ -230,11 +238,11 @@ private class StationSession(
             }
         }
 
-        val supply = InflationSupply(db)
+        val supply = InflationSupply(db, demand)
         val active = db.activeBatches().toMutableList()
         val deferrals = db.deferrals(station)
 
-        fun queue() = demand.queue(supply.stock, supply.produced, active, deferrals, station.lastColor)
+        fun queue() = supply.queue(active, deferrals, station.lastColor)
         var colors = queue()
         if (station.paused == false && active.none { it.station == number }) {
             val next = colors.firstOrNull { it.remaining > 0 && it.deferredFor == 0L }
@@ -249,6 +257,6 @@ private class StationSession(
             station.undoId?.let {
                 db.fetchOne(B, B.ID.eq(it))
             }?.let { InflationBatch(it.id, number, it.color, it.planned, it.confirmed!!) }
-        return InflationView(number, station.paused!!, station.batchSize!!, station.skipLength!!, colors, demand.unassigned, active, undo)
+        return InflationView(number, station.paused!!, station.batchSize!!, station.skipLength!!, colors, supply.unassigned, active, undo)
     }
 }

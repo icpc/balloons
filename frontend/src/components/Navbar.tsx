@@ -31,10 +31,11 @@ const Navbar = ({ infoHolder }: { infoHolder: InfoHolder }) => {
             <>
               {infoHolder.info.canAccess && (
                 <>
-                  {['/', '/delivered', '/standings'].includes(location.pathname) && <HallSelector />}
+                  {['/', '/delivered', '/standings', '/delivery-map'].includes(location.pathname) && <HallSelector />}
                   <NavLink to="/">{t('navigation.queue')}</NavLink>
                   {infoHolder.info.canInflate && <NavLink to="/inflation">{t('inflation.title')}</NavLink>}
                   <NavLink to="/delivered">{t('navigation.delivered')}</NavLink>
+                  {infoHolder.info.canManage && <NavLink to="/delivery-map">{t('navigation.deliveryMap')}</NavLink>}
                   <NavLink to="/standings">{t('navigation.standings')}</NavLink>
                   <NavLink to="/volunteers">{t('navigation.volunteers')}</NavLink>
                 </>

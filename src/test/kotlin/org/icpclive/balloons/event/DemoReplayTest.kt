@@ -67,9 +67,20 @@ class DemoReplayTest {
         runBlocking {
             val db = TestDatabase(directory)
             val user = db.addVolunteer("runner")
+            val palette = InflationPalette.load()
             var now = 0L
             val stream =
-                EventStream(db.module.balloonRepository, emptyFlow(), demoReplay = DemoReplay(State(contest, sample), nowMs = { now }))
+                EventStream(
+                    db.module.balloonRepository,
+                    emptyFlow(),
+                    demoReplay = DemoReplay(State(contest, sample), nowMs = { now }),
+                    inflation = db.module.inflationRepository,
+                    palette = palette,
+                )
+
+            suspend fun station(command: InflationCommand) =
+                db.module.inflationRepository.apply("station-1", command, palette, stream::snapshot)
+
             val initial = assertNotNull(stream.restartReplay())
             val client = Channel<ClientMessage>(Channel.UNLIMITED)
             val subscription = stream.subscribe(this) { client.send(it) }
@@ -80,16 +91,12 @@ class DemoReplayTest {
                 assertTrue(client.next().event is BalloonUpdated)
                 assertTrue(client.next().event is BalloonUpdated)
                 val id = stream.snapshot().balloons.values.single { !it.isFTS }.runId
-                assertTrue(stream.takeBatch(1, "spb", user, "runner"))
-                val deliveryId = assertNotNull(stream.snapshot().balloons[id]?.batchId)
-                assertTrue(stream.deliverBatch(deliveryId, user, "runner"))
-                val palette = InflationPalette.load()
-
-                suspend fun station(command: InflationCommand) =
-                    db.module.inflationRepository.apply("station-1", command, palette, stream::snapshot)
                 val batch = station(InflationCommand("resume")).active.single()
                 val done = station(InflationCommand("finish", batch.id))
                 assertEquals(1, done.undo?.confirmed)
+                assertTrue(stream.takeBatch(1, "spb", user, "runner"))
+                val deliveryId = assertNotNull(stream.snapshot().balloons[id]?.batchId)
+                assertTrue(stream.deliverBatch(deliveryId, user, "runner"))
                 station(InflationCommand("settings", batchSize = 20, skipLength = 7))
 
                 val fresh = assertNotNull(stream.restartReplay(initial.generation))
@@ -110,8 +117,11 @@ class DemoReplayTest {
                 now += 600_000
                 stream.advanceReplay()
                 assertFalse(stream.processCommand(TakeBalloon(id), user))
+                assertFalse(stream.takeBatch(1, "spb", user, "runner"))
+                val next = station(InflationCommand("sync")).active.single()
+                assertEquals(1, next.planned)
+                station(InflationCommand("finish", next.id))
                 assertTrue(stream.takeBatch(1, "spb", user, "runner"))
-                assertEquals(1, station(InflationCommand("sync")).active.single().planned)
             } finally {
                 subscription.cancel()
             }

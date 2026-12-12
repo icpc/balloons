@@ -119,11 +119,41 @@ class WebSocketTest {
 
                     bobSocket.takeBalloon("r1")
                     assertEquals("command failed", bobSocket.nextMessage()["error"].text)
+                    bobSocket.send("""{"type":"deliverBalloon","runId":"r1","onBehalfOf":"alice"}""")
+                    assertEquals("command failed", bobSocket.nextMessage()["error"].text)
 
                     aliceSocket.send("""{"type": "deliverBalloon", "runId": "r1"}""")
                     assertEquals("true", bobSocket.nextMessage().balloon["delivered"].text)
                     // Alice got only the delivery: bob's failure was not sent to her.
                     assertEquals("true", aliceSocket.nextMessage().balloon["delivered"].text)
+                }
+            }
+        }
+
+    @Test
+    fun `manager can confirm a delivery for the carrier and both see the original carrier`() =
+        apiTest(directory) {
+            val alice = db.tokenFor("alice")
+            val manager = db.tokenFor("manager", Role.MANAGER)
+            cds.contest()
+            client.webSocket("/api/balloons") {
+                val carrier = this
+                carrier.authenticate(alice)
+                client.webSocket("/api/balloons") {
+                    authenticate(manager)
+                    cds.run("r1", team = "t1", problem = "A")
+                    carrier.nextMessage()
+                    nextMessage()
+                    carrier.takeBalloon("r1")
+                    carrier.nextMessage()
+                    val taken = nextMessage().balloon
+                    assertEquals("alice", taken["takenBy"].text)
+
+                    send("""{"type":"deliverBalloon","runId":"r1","onBehalfOf":"alice"}""")
+                    val delivered = nextMessage().balloon
+                    assertEquals("true", delivered["delivered"].text)
+                    assertEquals("alice", delivered["takenBy"].text)
+                    assertEquals(delivered, carrier.nextMessage().balloon)
                 }
             }
         }
