@@ -313,6 +313,44 @@ dialog form:last-of-type {
   display: table;
 }
 
+.balloons-main .balloon-list[hidden] {
+  display: none;
+}
+
+.balloon-list-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(100%, 52rem);
+  min-height: 3rem;
+  padding: .4rem 1rem;
+  border: 1px solid #b9c9c1;
+  border-radius: .65rem;
+  color: #183b32;
+  background: #f8faf8;
+  font: inherit;
+  text-align: left;
+}
+
+.balloon-list-toggle:hover {
+  background: #e3eee7;
+}
+
+.balloon-list-toggle::after {
+  content: '';
+  width: .46em;
+  height: .46em;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.balloon-list-toggle[aria-expanded=true]::after {
+  transform: rotate(225deg);
+}
+
 .balloon-row {
   display: table-row;
 }
@@ -334,6 +372,34 @@ dialog form:last-of-type {
 
 .balloon-row .actions a {
   margin-right: 0.3em;
+}
+
+.in-progress-actions {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  overflow-wrap: anywhere;
+}
+
+.in-progress-actions button {
+  flex: none;
+  margin-block: .125rem;
+  padding: .35rem .8rem;
+  min-height: 2.75rem;
+  font-size: 1rem;
+  font-weight: 650;
+  color: #185b4b;
+  background: white;
+  border-color: #99b6a9;
+}
+
+.in-progress-actions button:hover {
+  background: #e3eee7;
+}
+
+.in-progress-actions button:disabled {
+  opacity: .52;
+  cursor: default;
 }
 
 .balloon-row .team-name {
@@ -464,3 +530,23 @@ dialog form:last-of-type {
 .connection-status.lost {
   background-color: #ff6b6b;
 }
+
+.demo-replay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem 1rem;
+  margin-top: .8rem;
+  padding: .55rem .85rem;
+  background: #eff5f2;
+  color: #26463d;
+  border-radius: .5rem;
+  font-size: .93rem;
+  font-variant-numeric: tabular-nums;
+}
+.demo-replay button {
+  margin-inline-start: auto;
+  background: #27584b;
+  color: white;
+}
+.demo-replay button:disabled { opacity: .6; }

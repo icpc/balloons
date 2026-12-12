@@ -1,0 +1,70 @@
+.infl-station {
+  --ink: #182121;
+  --muted: #4a5a5a;
+  --surface: #f8f9f7;
+  --line: #cbd2cf;
+  --soft: #edf0ed;
+  box-sizing: border-box;
+  width: min(100%, 68rem);
+  align-self: center;
+  padding: clamp(1rem, 4vw, 3rem);
+  border-radius: 1.2rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.infl-dark {
+  --ink: #fffef7;
+  --muted: #c4cccb;
+  --surface: #1d2224;
+  --line: #444e50;
+  --soft: #2b3234;
+}
+.infl-station h1, .infl-station h2, .infl-station p { margin: 0; }
+.infl-station h1 { font-size: clamp(1.2rem, 3vw, 1.65rem); }
+.infl-station h1 span { font-size: .9rem; margin-inline-start: .85rem; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.infl-station h2 { font-size: 1.15rem; }
+.infl-station button { border-radius: .55rem; color: var(--ink); border: 1px solid var(--line); background: var(--soft); min-height: 2.75rem; padding: .5rem .85rem; }
+.infl-station button:hover:not(:disabled), .infl-station button[aria-pressed=true] { border-color: var(--muted); }
+.infl-station button:disabled { opacity: .55; cursor: default; }
+.infl-head, .infl-tools, .infl-bottom, .infl-actions, .infl-receipt, .infl-deferred li, .infl-partial, .infl-settings form, .infl-presets { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.infl-head { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 1rem; }
+.infl-tools { gap: .35rem; }
+.infl-task { display: grid; justify-items: center; align-content: center; gap: .65rem; padding: clamp(2rem, 5vw, 4rem) 0; }
+.infl-quantity { font-size: clamp(5rem, 19vw, 14rem); font-weight: 750; letter-spacing: -.07em; line-height: .94; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; max-width: 100%; }
+.infl-task h2 { font-size: clamp(1.8rem, 5vw, 4rem); letter-spacing: -.035em; line-height: 1.1; }
+.infl-color { display: inline-flex; align-items: center; gap: .45em; overflow-wrap: anywhere; }
+.infl-dot { width: .87em; height: .87em; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px #87918e80; }
+.infl-actions { justify-content: center; }
+.infl-station .infl-done { background: var(--ink); color: var(--surface); font-weight: 700; padding-inline: 1.5rem; }
+.infl-station kbd { font: inherit; font-size: .8em; margin-inline-start: .25em; opacity: .85; }
+.infl-bottom { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .95rem; }
+.infl-receipt { margin-inline-start: auto; }
+.infl-station .infl-error { border-inline-start: .25rem solid #dd844c; padding: .5rem .75rem; margin-block: 1rem; }
+.infl-station .infl-idle { padding: clamp(2rem, 7vw, 5rem) 0; text-align: center; font-size: clamp(1.5rem, 4vw, 2.6rem); }
+.infl-light .infl-task { display: flex; flex-direction: row-reverse; justify-content: start; padding: 1.5rem 0 1rem; }
+.infl-light .infl-task h2, .infl-light .infl-quantity { font-size: clamp(1.5rem, 4vw, 2.5rem); letter-spacing: -.03em; }
+.infl-light .infl-quantity::before { content: '× '; font-size: .7em; }
+.infl-light .infl-actions { justify-content: start; }
+.infl-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem,100%),1fr)); gap: 1.5rem 3rem; margin-top: 2rem; }
+.infl-lists ul, .infl-deferred { list-style: none; padding: 0; margin: .5rem 0; }
+.infl-lists li { display: flex; align-items: baseline; gap: .7rem; border-bottom: 1px solid var(--line); padding: .55rem 0; }
+.infl-ready li { flex-wrap: wrap; align-items: center; }
+.infl-ready small { color: var(--muted); }
+.infl-ready button { padding: .4rem .65rem; font-size: .9rem; }
+.infl-lists li strong { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.infl-lists p, .infl-settings p, .infl-deferred li > span:nth-child(2) { color: var(--muted); }
+.infl-deferred li { padding-block: .35rem; }
+.infl-settings h2 { margin-top: 1.5rem; }
+.infl-settings label, .infl-partial label { display: grid; gap: .3rem; }
+.infl-settings form, .infl-partial { align-items: end; margin-top: .8rem; }
+.infl-settings select, .infl-station input { box-sizing: border-box; width: fit-content; max-width: 100%; height: 2.75rem; margin: 0; font: inherit; border: 1px solid var(--line); border-radius: .45rem; padding: .4rem .65rem; }
+.infl-station input { width: 7rem; }
+.infl-station select { padding-inline-end: 2rem; }
+.infl-settings > label { margin-top: .65rem; }
+.infl-presets { gap: .25rem; }
+@media (max-width: 36rem) {
+  .infl-actions > .infl-done { width: 100%; }
+  .infl-receipt { margin-inline-start: 0; }
+  .infl-head { align-items: start; }
+}

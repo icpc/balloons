@@ -33,7 +33,9 @@ import org.icpclive.balloons.admin.Role
 import org.icpclive.balloons.db.DatabaseConfig
 import org.icpclive.balloons.db.databaseModule
 import org.icpclive.balloons.event.ClientMessage
+import org.icpclive.balloons.event.DemoReplay
 import org.icpclive.balloons.event.EventStream
+import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.cds.ContestUpdate
 import org.icpclive.cds.InfoUpdate
 import org.icpclive.cds.RunUpdate
@@ -114,6 +116,8 @@ class FakeCds {
     fun contest(
         name: String = "Test contest",
         hiddenTeams: Set<String> = setOf("t3"),
+        firstTeamHall: String = "North",
+        otherHall: String? = null,
     ) {
         updates.trySend(
             InfoUpdate(
@@ -130,9 +134,9 @@ class FakeCds {
                         ),
                     teamList =
                         listOf(
-                            team("t2", isHidden = "t2" in hiddenTeams),
-                            team("t1", isHidden = "t1" in hiddenTeams, customFields = mapOf("place" to "B2", "hall" to "North")),
-                            team("t3", isHidden = "t3" in hiddenTeams),
+                            team("t2", isHidden = "t2" in hiddenTeams, customFields = otherHall?.let { mapOf("hall" to it) }.orEmpty()),
+                            team("t1", isHidden = "t1" in hiddenTeams, customFields = mapOf("place" to "B2", "hall" to firstTeamHall)),
+                            team("t3", isHidden = "t3" in hiddenTeams, customFields = otherHall?.let { mapOf("hall" to it) }.orEmpty()),
                         ),
                     groupList = emptyList(),
                     organizationList = emptyList(),
@@ -229,12 +233,20 @@ class Api(
 fun apiTest(
     directory: Path,
     disableRegistration: Boolean = false,
+    demoReplay: DemoReplay? = null,
     block: suspend Api.() -> Unit,
 ) = testApplication {
     val db = TestDatabase(directory)
     val cds = FakeCds()
     application {
-        balloonsModule(db.module, EventStream(db.module.balloonRepository, cds.flow), Language.EN, disableRegistration)
+        balloonsModule(
+            db.module,
+            cds.flow,
+            Language.EN,
+            disableRegistration,
+            InflationAccess.load(directory),
+            demoReplay = demoReplay,
+        )
     }
     Api(createClient { install(WebSockets) }, db, cds).block()
 }

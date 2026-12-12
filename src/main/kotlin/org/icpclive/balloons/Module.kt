@@ -23,6 +23,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
 import io.ktor.websocket.WebSocketDeflateExtension
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.icpclive.balloons.admin.adminController
@@ -31,18 +32,42 @@ import org.icpclive.balloons.auth.WebSocketAuthenticator
 import org.icpclive.balloons.auth.authController
 import org.icpclive.balloons.auth.installJwt
 import org.icpclive.balloons.db.DatabaseModule
+import org.icpclive.balloons.event.CdsRest
+import org.icpclive.balloons.event.DemoReplay
 import org.icpclive.balloons.event.EventStream
+import org.icpclive.balloons.event.Seat
 import org.icpclive.balloons.event.contestController
+import org.icpclive.balloons.inflation.InflationAccess
+import org.icpclive.balloons.inflation.InflationPalette
+import org.icpclive.balloons.inflation.inflationController
+import org.icpclive.cds.ContestUpdate
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 
 fun Application.balloonsModule(
     database: DatabaseModule,
-    eventStream: EventStream,
+    cds: Flow<ContestUpdate>,
     lang: Language,
     disableRegistration: Boolean,
+    inflationAccess: InflationAccess,
+    palette: InflationPalette = InflationPalette.load(),
+    seats: List<Seat> = emptyList(),
+    demoReplay: DemoReplay? = null,
+    rest: CdsRest? = null,
 ) {
     val (_, secretKeyRepository, volunteerRepository) = database
+    val eventStream =
+        EventStream(
+            database.balloonRepository,
+            cds,
+            seats,
+            rest,
+            demoReplay,
+            database.inflationRepository.takeIf {
+                inflationAccess.enabled
+            },
+            palette,
+        )
 
     // The best dependency injection framework for you
     val jwtVerifier = JWT.require(Algorithm.HMAC256(secretKeyRepository.secretKey)).build()
@@ -84,9 +109,10 @@ fun Application.balloonsModule(
     launch { eventStream.consumeCds() }
 
     routing {
+        inflationController(database.inflationRepository, eventStream, palette, inflationAccess)
         adminController(volunteerRepository)
         authController(secretKeyRepository, volunteerRepository, disableRegistration)
-        contestController(eventStream, webSocketAuthenticator, lang, disableRegistration)
+        contestController(eventStream, webSocketAuthenticator, lang, disableRegistration, inflationAccess, palette)
         route("/") {
             install(CachingHeaders) {
                 options { call, _ ->

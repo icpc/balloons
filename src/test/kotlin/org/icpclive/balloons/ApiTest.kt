@@ -21,7 +21,7 @@ class ApiTest {
     private fun test(
         disableRegistration: Boolean = false,
         block: suspend Api.() -> Unit,
-    ) = apiTest(directory, disableRegistration, block)
+    ) = apiTest(directory, disableRegistration, block = block)
 
     private suspend fun Api.login(
         login: String,
@@ -45,6 +45,7 @@ class ApiTest {
                 assertEquals("true", info["canRegister"].text)
                 assertEquals("EN", info["language"].text)
                 assertNull(info["login"].text)
+                assertNull(info["deliveryPalette"].text)
             }
 
         @Test
@@ -67,6 +68,14 @@ class ApiTest {
 
                     assertEquals("user-$role", info["login"].text)
                     assertEquals(flags, listOf(info["canAccess"].text, info["canManage"].text))
+                    if (role == Role.MANAGER) {
+                        val colors = assertNotNull(info["deliveryPalette"]).jsonArray
+                        val blue = colors.first { it.jsonObject["hex"].text == "#1f51c6" }.jsonObject
+                        assertEquals("Blue", blue["en"].text)
+                        assertEquals("#0000ff", blue.getValue("aliases").jsonArray.first().text)
+                    } else {
+                        assertNull(info["deliveryPalette"].text)
+                    }
                 }
             }
 

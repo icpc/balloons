@@ -1,18 +1,23 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { Balloon } from '../types';
+import { Balloon, DuplicateReport } from '../types';
 
 interface BalloonsState {
   items: Balloon[]
+  duplicates: DuplicateReport[]
 }
 
 const initialState: BalloonsState = {
   items: [],
+  duplicates: [],
 };
 
 export const balloonsSlice = createSlice({
   name: 'balloons',
   initialState,
   reducers: {
+    setDuplicates: (state, action: PayloadAction<DuplicateReport[]>) => {
+      state.duplicates = action.payload;
+    },
     updateBalloon: (state, action: PayloadAction<Balloon>) => {
       const balloons = state.items.filter(b => b.runId !== action.payload.runId);
 
@@ -34,5 +39,5 @@ export const balloonsSlice = createSlice({
   },
 });
 
-export const { updateBalloon, deleteBalloon, setBalloons } = balloonsSlice.actions;
+export const { updateBalloon, deleteBalloon, setBalloons, setDuplicates } = balloonsSlice.actions;
 export default balloonsSlice.reducer;

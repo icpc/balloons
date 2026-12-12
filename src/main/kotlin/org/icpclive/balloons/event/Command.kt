@@ -26,4 +26,5 @@ data class DropBalloon(
 @SerialName("deliverBalloon")
 data class DeliverBalloon(
     override val runId: String,
+    val onBehalfOf: String? = null,
 ) : BalloonCommand()

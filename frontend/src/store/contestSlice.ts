@@ -5,17 +5,14 @@ const initialState: Contest = {
   name: '...',
   teams: [],
   problems: [],
+  balloonColors: [],
 };
 
 export const problemsSlice = createSlice({
   name: 'problems',
   initialState,
   reducers: {
-    setContest: (state, action: PayloadAction<Contest>) => {
-      state.name = action.payload.name;
-      state.teams = action.payload.teams;
-      state.problems = action.payload.problems;
-    },
+    setContest: (_, action: PayloadAction<Contest>) => action.payload,
   },
 });
 

@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import QueueSection from './QueueSection';
 import { Balloon, Contest, Problem, Team } from '../types';
 import ProblemBox from './ProblemBox';
 import { useContestMaps } from '../hooks/useContestMaps';
@@ -21,46 +22,41 @@ const BalloonRow = memo(({ balloon, problem, team, actions }: {
     {balloon.isFTS ? <span className="fts">★</span> : <span></span>}
     <span className="team-place">{team?.displayName ?? balloon.teamId}</span>
     <div className="actions">{actions(balloon)}</div>
-    <span className="team-name">{team?.fullName ?? balloon.teamId}</span>
+    <span className="team-name">
+      {team?.hall && (
+        <strong>
+          {team.hall}
+          {' '}
+          ·
+          {' '}
+        </strong>
+      )}
+      {team?.fullName ?? balloon.teamId}
+    </span>
   </div>
 ));
 BalloonRow.displayName = 'BalloonRow';
 
-const BalloonList = ({ title, balloons, contest, actions }: {
+const BalloonList = ({ title, balloons, contest, actions, collapsibleId }: {
   title: string
   balloons: Balloon[]
   contest: Contest
   actions: (balloon: Balloon) => React.ReactNode
+  collapsibleId?: string
 }) => {
   const { problemsMap, teamMap } = useContestMaps(contest);
-
-  if (balloons.length === 0) {
-    return null;
-  }
-
   return (
-    <>
-      <h2>
-        {title}
-        {' '}
-        (
-        {balloons.length}
-        )
-      </h2>
-      <div className="balloon-list">
-        {balloons.map((balloon) => {
-          return (
-            <BalloonRow
-              key={balloon.runId}
-              balloon={balloon}
-              problem={problemsMap[balloon.problemId]}
-              team={teamMap[balloon.teamId]}
-              actions={actions}
-            />
-          );
-        })}
-      </div>
-    </>
+    <QueueSection title={title} count={balloons.length} collapsibleId={collapsibleId}>
+      {() => balloons.map(balloon => (
+        <BalloonRow
+          key={balloon.runId}
+          balloon={balloon}
+          problem={problemsMap[balloon.problemId]}
+          team={teamMap[balloon.teamId]}
+          actions={actions}
+        />
+      ))}
+    </QueueSection>
   );
 };
 

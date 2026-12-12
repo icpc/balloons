@@ -1,11 +1,14 @@
 import { useState, FormEvent } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { InfoHolder } from '../types';
 import backendUrls from '../util/backendUrls';
 import { useTranslation } from 'react-i18next';
 
 const Login = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const requested = (location.state as { returnTo?: string } | null)?.returnTo;
+  const returnTo = requested === '/inflation' || requested === '/delivery-map' ? requested : '/';
   const { t } = useTranslation();
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -13,7 +16,7 @@ const Login = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   if (infoHolder.info.login) {
-    return <Navigate to="/" />;
+    return <Navigate to={returnTo} replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -38,7 +41,7 @@ const Login = ({ infoHolder }: { infoHolder: InfoHolder }) => {
       if (response.ok) {
         const data = await response.json() as { token: string };
         infoHolder.setToken(data.token);
-        void navigate('/');
+        if (returnTo === '/') void navigate('/');
       }
     } catch (err) {
       console.error(err);

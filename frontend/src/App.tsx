@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Info, InfoHolder, WebSocketMessage } from './types';
 import backendUrls from './util/backendUrls';
 import Navbar from './components/Navbar';
+import DemoReplayBar from './components/DemoReplayBar';
 import Footer from './components/Footer';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -13,10 +14,12 @@ import { Provider } from 'react-redux';
 import { store } from './store/store';
 import { useDispatch } from 'react-redux';
 import { setContest } from './store/contestSlice';
-import { updateBalloon, deleteBalloon, setBalloons } from './store/balloonsSlice';
+import { updateBalloon, deleteBalloon, setBalloons, setDuplicates } from './store/balloonsSlice';
 import { WebSocketContext } from './contexts/WebSocketContext';
 import DeliveredBalloons from './pages/DeliveredBalloons';
+import DeliveryMap from './pages/DeliveryMap';
 import Standings from './pages/Standings';
+import Inflation from './pages/Inflation';
 import ConnectionStatus from './components/ConnectionStatus';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n/config';
@@ -109,6 +112,9 @@ function AppContent() {
           case 'contestUpdated':
             dispatch(setContest(message.contest));
             break;
+          case 'duplicatesUpdated':
+            dispatch(setDuplicates(message.duplicates));
+            break;
           case 'balloonUpdated':
             dispatch(updateBalloon(message.balloon));
             break;
@@ -121,6 +127,7 @@ function AppContent() {
         const state = message;
         dispatch(setContest(state.contest));
         dispatch(setBalloons(state.balloons));
+        dispatch(setDuplicates(state.duplicates));
       }
     };
 
@@ -200,9 +207,12 @@ function AppContent() {
         <div className="connection-status lost" role="alert">{t('errors.commandFailed')}</div>
       )}
       <Navbar infoHolder={infoHolder} />
+      {info.demoReplay && info.canAccess && token && <DemoReplayBar key={token} token={token} />}
       <Routes>
         <Route path="/" element={<ActiveBalloons infoHolder={infoHolder} />} />
         <Route path="/delivered" element={<DeliveredBalloons infoHolder={infoHolder} />} />
+        <Route path="/delivery-map" element={<DeliveryMap infoHolder={infoHolder} />} />
+        <Route path="/inflation" element={<Inflation infoHolder={infoHolder} />} />
         <Route path="/standings" element={<Standings infoHolder={infoHolder} />} />
         <Route path="/volunteers" element={<Volunteers infoHolder={infoHolder} />} />
         <Route path="/login" element={<Login infoHolder={infoHolder} />} />

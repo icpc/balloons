@@ -7,6 +7,7 @@ live = "3.5.1"
 logback = "1.6.5"
 
 [libraries]
+commons-csv = { module = "org.apache.commons:commons-csv", version = "1.14.1" }
 ktor-server-core = { module = "io.ktor:ktor-server-core-jvm", version.ref = "ktor" }
 ktor-server-auth = { module = "io.ktor:ktor-server-auth", version.ref = "ktor" }
 ktor-server-caching-headers = { module = "io.ktor:ktor-server-caching-headers", version.ref = "ktor" }
@@ -24,6 +25,7 @@ bcrypt = { module = "at.favre.lib:bcrypt", version = "0.10.2" }
 
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 
+live-clics-api = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics-api", version.ref = "live" }
 live-cds = { module = "com.github.icpc.live-v3:org.icpclive.cds.full", version.ref = "live" }
 
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.12.0" }

@@ -14,4 +14,7 @@ data class Balloon(
     val time: Duration,
     val takenBy: String? = null,
     val delivered: Boolean = false,
+    val batchId: String? = null,
+    // A fresh token per tracked reservation prevents a late loss report from affecting a new pickup.
+    val pickupId: String? = null,
 )
