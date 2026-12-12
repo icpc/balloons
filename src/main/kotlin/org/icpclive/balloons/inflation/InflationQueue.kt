@@ -8,6 +8,13 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.time.Duration
 
+const val INFLATION_HALL = "spb"
+
+data class StockAtPickup(
+    val tracked: Boolean,
+    val color: String? = null,
+)
+
 @Serializable
 data class PaletteColor(
     val hex: String,
@@ -96,17 +103,45 @@ data class InflationView(
     val undo: InflationBatch?,
 )
 
+data class DeliveryStock(
+    val free: Map<String, Long>,
+    val queueRank: Map<String, Int>,
+    val problemColors: Map<String, String?>,
+)
+
 internal class InflationDemand(
     state: State,
     private val palette: InflationPalette,
 ) {
-    private val problemColors = state.contest.problems.associate { it.id to palette.key(it.color) }
-    private val spbTeams = state.contest.teams.filter { it.hall == "spb" }.mapTo(mutableSetOf()) { it.id }
+    val problemColors = state.contest.problems.associate { it.id to palette.key(it.color) }
+    private val spbTeams = state.contest.teams.filter { it.hall == INFLATION_HALL }.mapTo(mutableSetOf()) { it.id }
     private val requests =
         state.balloons.values.asSequence()
             .filter { !it.isFTS && it.teamId in spbTeams }
             .groupBy { problemColors[it.problemId] }
     val unassigned = requests[null]?.size ?: 0
+
+    // Old delivery rows may have neither a recorded color nor a batch. The feed identifies ordinary manual pickups.
+    private val legacyIssued by lazy {
+        requests.values.asSequence().flatten().filter { it.takenBy != null || it.delivered }.map { it.teamId to it.problemId }.toHashSet()
+    }
+
+    fun legacyColor(
+        team: String,
+        problem: String,
+        batched: Boolean,
+    ): String? = if (team in spbTeams && (batched || (team to problem) in legacyIssued)) problemColors[problem] else null
+
+    fun free(
+        stock: Map<String, Int>,
+        produced: Map<String, Long>,
+        issued: Map<String, Int>,
+    ): Map<String, Long> {
+        val keys = stock.keys + produced.keys + issued.keys + problemColors.values.filterNotNull()
+        return keys.associateWith { color ->
+            (stock[color] ?: 0).toLong() + (produced[color] ?: 0L) - (issued[color] ?: 0)
+        }
+    }
 
     fun queue(
         stock: Map<String, Int>,

@@ -23,6 +23,7 @@ import java.util.UUID
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -36,7 +37,8 @@ class InflationTest {
     private val blue = palette.key("#0000ff")!!
     private val first = UUID.randomUUID().toString()
     private val second = UUID.randomUUID().toString()
-    private val database by lazy { TestDatabase(directory).module }
+    private val testDatabase by lazy { TestDatabase(directory) }
+    private val database get() = testDatabase.module
     private val repo get() = database.inflationRepository
     private var state = contest(23, 18)
 
@@ -66,6 +68,124 @@ class InflationTest {
     private fun InflationView.mine() = active.single { it.station == number }
 
     private fun InflationView.row(key: String) = colors.single { it.color == key }
+
+    @Test
+    fun `delivery counts each issued ordinary spb balloon once and follows corrections to production`() =
+        runBlocking {
+            state = contest(8, 0, 1)
+            val teams = state.contest.teams.map { if (it.id == "team4") it.copy(hall = "other") else it }
+            val problems = state.contest.problems + Problem("D", "D", "D", yellow)
+            state =
+                state.copy(
+                    contest = state.contest.copy(teams = teams, problems = problems),
+                    balloons =
+                        state.balloons.mapValues { (id, b) ->
+                            when (id) {
+                                "A1" -> b.copy(delivered = false)
+                                "A2" -> b.copy(takenBy = null)
+                                "A3" -> b.copy(problemId = "D", delivered = false)
+                                "A5", "A6", "A7", "A8" -> b.copy(takenBy = null, delivered = false)
+                                else -> b
+                            }
+                        },
+                )
+
+            val runner = testDatabase.addVolunteer("runner")
+            DatabaseConfig(directory.resolve("h2")).createConnection().use { connection ->
+                val sql = "insert into balloon(team_id, problem_id, volunteer_id, delivered) values(?,?,?,?)"
+                connection.prepareStatement(sql).use { insert ->
+                    for (balloon in state.balloons.values) {
+                        insert.setString(1, balloon.teamId)
+                        insert.setString(2, balloon.problemId)
+                        insert.setObject(3, runner.takeIf { balloon.takenBy != null })
+                        insert.setBoolean(4, balloon.delivered)
+                        insert.addBatch()
+                    }
+                    insert.executeBatch()
+                }
+            }
+
+            suspend fun snapshot() = repo.deliveryStock(state, palette)
+            val initial = snapshot()
+            assertTrue(initial.queueRank.isEmpty())
+            assertEquals(-3L, initial.free[yellow])
+            assertEquals(mapOf("A" to yellow, "B" to blue, "C" to null, "D" to yellow), initial.problemColors)
+            val station = repo.apply(first, InflationCommand("stock", color = "#FFFF00", expected = 0, quantity = 4), palette) { state }
+            assertEquals(1L, station.number)
+            val batch = send("resume").mine()
+            assertEquals(3, batch.planned)
+            assertEquals(1L, snapshot().free[yellow])
+            repo.apply(first, InflationCommand("finish", batchId = batch.id, quantity = 1), palette) { state }
+            assertEquals(2L, snapshot().free[yellow])
+            send("undo", batch = batch.id)
+            assertEquals(1L, snapshot().free[yellow])
+
+            assertTrue(database.balloonRepository.deliverBalloon(state.balloons.getValue("A1"), runner))
+            assertEquals(1L, snapshot().free[yellow])
+            assertTrue(database.balloonRepository.dropBalloon(state.balloons.getValue("A3"), runner))
+            assertEquals(2L, snapshot().free[yellow])
+        }
+
+    @Test
+    fun `delivery keeps recorded colors through a feed restart and resolves older pickups by team and problem`() =
+        runBlocking {
+            val repository = repo
+            val problems = state.contest.problems.map { if (it.id == "A") it.copy(color = blue) else it }
+            state = state.copy(contest = state.contest.copy(problems = problems), balloons = emptyMap())
+            DatabaseConfig(directory.resolve("h2")).createConnection().use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeUpdate(
+                        """insert into balloon(team_id,problem_id,delivered,track_stock,stock_color,batch_id) values
+                            ('team1','A',true,true,'$yellow',null),
+                            ('team2','A',true,false,null,'batch'),
+                            ('team3','A',true,null,null,'batch'),
+                            ('team4','A',true,true,null,null),
+                            ('team5','A',false,true,'$yellow',null)""",
+                    )
+                }
+            }
+            val afterRecall = repository.deliveryStock(state, palette)
+            assertEquals(-1L, afterRecall.free[yellow])
+            assertEquals(-2L, afterRecall.free[blue])
+            val restarted = InflationRepository(DatabaseConfig(directory.resolve("h2")))
+            val beforeFeed = State(Contest("", emptyList(), emptyList()), emptyMap())
+            assertEquals(mapOf(yellow to -1L), restarted.deliveryStock(beforeFeed, palette).free)
+        }
+
+    @Test
+    fun `delivery reads active colors and earliest eligible queue position across stations without reserving work`() =
+        runBlocking {
+            state = contest(0, 0)
+            send("resume")
+            send("resume", second)
+            state = contest(12, 10, 8)
+            val red = palette.key("#ff0000")!!
+            val problems = state.contest.problems.map { if (it.id == "C") it.copy(color = red) else it }
+            state = state.copy(contest = state.contest.copy(problems = problems))
+
+            suspend fun ranks() = repo.deliveryStock(state, palette).queueRank
+            assertEquals(mapOf(yellow to 1, blue to 2, red to 3), ranks())
+            assertEquals(mapOf(yellow to 1, blue to 2, red to 3), ranks())
+            val active = send("sync").mine()
+            assertEquals(yellow, active.color)
+            assertEquals(mapOf(yellow to 0, blue to 1, red to 2), ranks())
+            send("skip", batch = active.id)
+            assertEquals(mapOf(blue to 0, yellow to 1, red to 1), ranks())
+            send("pause", second)
+            assertEquals(mapOf(blue to 0, red to 1), ranks())
+            send("pause")
+            assertEquals(mapOf(blue to 0), ranks())
+        }
+
+    @Test
+    fun `delivery sees the previous station color win a queue tie`() =
+        runBlocking {
+            state = contest(0, 1)
+            val active = send("resume").mine()
+            send("finish", batch = active.id)
+            state = contest(2, 3)
+            assertEquals(mapOf(blue to 1, yellow to 2), repo.deliveryStock(state, palette).queueRank)
+        }
 
     @Test
     fun `only ordinary solves by spb teams enter inflation including the awaiting-color count`() =
@@ -248,8 +368,17 @@ class InflationTest {
         }
 
     @Test
-    fun `only the configured and approved login can use the station`() {
-        directory.resolve("inflation.json").writeText("""{"operatorLogin":"station-user"}""")
+    fun `an empty or blank operator list disables inflation even with a legacy login`() {
+        val file = directory.resolve("inflation.json")
+        file.writeText("""{"operatorLogin":"old","operatorLogins":[]}""")
+        assertFalse(InflationAccess.load(directory).enabled)
+        file.writeText("""{"operatorLogins":["","  "]}""")
+        assertFalse(InflationAccess.load(directory).enabled)
+    }
+
+    @Test
+    fun `two configured operators can use separate stations after approval`() {
+        directory.resolve("inflation.json").writeText("""{"operatorLogins":["station-user","station-two"]}""")
         apiTest(directory) {
             val url = "/api/inflation/$first"
             val body = """{"type":"sync"}"""
@@ -266,9 +395,15 @@ class InflationTest {
             val token = db.token(id)
             assertEquals("false", get("/api/info", token).json()["canInflate"].text)
             assertEquals(HttpStatusCode.Forbidden, post(url, body, token).status)
+            val partner = db.tokenFor("station-two")
+            assertEquals("true", get("/api/info", partner).json()["canInflate"].text)
+            val partnerView = post("/api/inflation/$second", body, partner)
+            assertEquals(HttpStatusCode.OK, partnerView.status)
             db.module.volunteerRepository.updateFlags(id, canAccess = true)
             assertEquals("true", get("/api/info", token).json()["canInflate"].text)
-            assertEquals(HttpStatusCode.OK, post(url, body, token).status)
+            val view = post(url, body, token)
+            assertEquals(HttpStatusCode.OK, view.status)
+            assertNotEquals(partnerView.json()["number"], view.json()["number"])
             assertEquals(HttpStatusCode.BadRequest, post(url, """{"type":"settings","batchSize":0,"skipLength":5}""", token).status)
             assertEquals(HttpStatusCode.Conflict, post(url, """{"type":"finish","batchId":"stale"}""", token).status)
         }

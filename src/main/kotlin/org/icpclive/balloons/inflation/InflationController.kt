@@ -25,7 +25,7 @@ fun Route.inflationController(
             try {
                 val station = UUID.fromString(call.parameters["station"]).toString()
                 val command = call.receive<InflationCommand>()
-                call.respond(stream.betweenDemoResets { repository.apply(station, command, palette, stream::snapshot) })
+                call.respond(stream.withContestState { state -> repository.apply(station, command, palette) { state } })
             } catch (_: StationConflict) {
                 call.respond(HttpStatusCode.Conflict)
             } catch (_: ContentTransformationException) {

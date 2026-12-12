@@ -92,6 +92,8 @@ export default {
     takeTitle: 'Взять пачку',
     route: 'Маршрут доставки',
     available: 'Можно взять · {{n}}',
+    noneReady: 'Готовых шаров пока нет',
+    availabilityFailed: 'Не удалось узнать количество готовых шаров',
     inHand: 'В работе · {{n}}',
     quantity: 'Количество шаров',
     less: 'Уменьшить количество',

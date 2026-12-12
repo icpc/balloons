@@ -14,6 +14,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.icpclive.balloons.FakeCds
 import org.icpclive.balloons.TestDatabase
 import org.icpclive.balloons.inbox
+import org.icpclive.balloons.inflation.InflationCommand
+import org.icpclive.balloons.inflation.InflationPalette
 import org.icpclive.balloons.next
 import org.icpclive.cds.api.Verdict
 import org.junit.jupiter.api.Test
@@ -271,6 +273,28 @@ class EventStreamTest {
             assertTrue(stream.processCommand(DropBalloon("fts-a"), alice))
             assertTrue(stream.processCommand(TakeBalloon("fts-a"), bob))
             assertTrue(stream.processCommand(DeliverBalloon("fts-a"), bob))
+        }
+
+    @Test
+    fun `a delivered physical balloon stays spent after a rejudge and before runs reload`() =
+        streamTest(listOf(Seat("B2", 0.0, 0.0, "spb"))) {
+            val runner = db.addVolunteer("runner")
+            val inventory = db.module.inflationRepository
+            val palette = InflationPalette.load()
+            val red = assertNotNull(palette.key("#ff0000"))
+            cds.contest(firstTeamHall = "spb")
+            cds.run("first", "t2", "A")
+            cds.run("issued", "t1", "A")
+            awaitBalloons("first" to true, "issued" to false)
+            inventory.apply("desk", InflationCommand("stock", color = red, quantity = 1, expected = 0), palette, stream::snapshot)
+            assertTrue(stream.takeBatch(1, "spb", runner, "runner"))
+            val id = assertNotNull(snapshot().balloons.getValue("issued").batchId)
+            assertTrue(stream.deliverBatch(id, runner, "runner"))
+            cds.run("issued", "t1", "A", Verdict.WrongAnswer)
+            awaitBalloons("first" to true)
+            assertEquals(0L, inventory.deliveryStock(stream.snapshot(), palette).free[red])
+            val beforeReload = State(Contest("", emptyList(), emptyList()), emptyMap())
+            assertEquals(0L, inventory.deliveryStock(beforeReload, palette).free[red])
         }
 
     @Test

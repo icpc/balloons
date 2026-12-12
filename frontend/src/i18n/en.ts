@@ -92,6 +92,8 @@ export default {
     takeTitle: 'Take a batch',
     route: 'Delivery route',
     available: 'Available · {{n}}',
+    noneReady: 'No balloons ready yet',
+    availabilityFailed: 'Could not load the number of ready balloons',
     inHand: 'In hand · {{n}}',
     quantity: 'Number of balloons',
     less: 'Fewer balloons',

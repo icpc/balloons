@@ -20,6 +20,9 @@ create table if not exists secret_key (
 );
 
 alter table balloon add column if not exists batch_id varchar(36);
+-- The physical stock used at pickup survives later changes to contest results and colors.
+alter table balloon add column if not exists track_stock boolean;
+alter table balloon add column if not exists stock_color varchar(7);
 
 create table if not exists inflation_guard (id int primary key);
 insert into inflation_guard select 1 where not exists (select 1 from inflation_guard);

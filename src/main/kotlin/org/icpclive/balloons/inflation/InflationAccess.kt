@@ -1,6 +1,7 @@
 package org.icpclive.balloons.inflation
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import org.icpclive.balloons.db.tables.records.VolunteerRecord
 import java.nio.file.Path
@@ -10,8 +11,14 @@ import kotlin.io.path.readText
 @Serializable
 data class InflationAccess(
     val operatorLogin: String? = null,
+    val operatorLogins: List<String>? = null,
 ) {
-    fun allows(user: VolunteerRecord): Boolean = !operatorLogin.isNullOrBlank() && user.login == operatorLogin && user.canAccess == true
+    @Transient
+    private val allowedLogins = (operatorLogins ?: listOfNotNull(operatorLogin)).filterTo(mutableSetOf()) { it.isNotBlank() }
+
+    val enabled: Boolean get() = allowedLogins.isNotEmpty()
+
+    fun allows(user: VolunteerRecord): Boolean = user.canAccess == true && user.login in allowedLogins
 
     companion object {
         fun load(directory: Path): InflationAccess {

@@ -159,19 +159,25 @@ If a batch needs more than one segment, the picker chooses a pair of facing segm
 
 The picker infers segments and aisles from all table coordinates in each hall. An X gap over 1.5 times the smallest horizontal table spacing splits a line. A Y gap over 1.5 times the smallest spacing between lines indicates an open aisle. If all Y gaps fall within that threshold, adjacent lines are treated as equally accessible.
 
-Adding to a batch continues from its oldest undelivered mapped stop in the target hall. Within each route preference, the server minimizes the largest straight-line distance to the tables already selected. Ties favor the most frequent matching balloon color, then the oldest submission. When fewer balloons are available, it assigns those that remain. Teams without coordinates still appear in the manual queue.
+Adding to a batch continues from its oldest undelivered mapped stop in the target hall. In halls without an inflation counter, the server minimizes the largest straight-line distance to the tables already selected within each route preference. Ties favor the most frequent matching balloon color, then the oldest submission. Teams without coordinates still appear in the manual queue.
+
+When an inflation operator is configured, the St Petersburg (`spb`) picker counts ready balloons by physical color. Ready stock is the opening stock plus confirmed production, less balloons volunteers are carrying or have delivered. Taking a balloon manually also uses one unit. Returning it frees that unit. A partial inflation batch contributes the quantity confirmed by the operator.
+
+The picker chooses rows using the number of requests their ready stock can fill. Within a row it takes the color with the largest remaining stock first. Ties favor colors being inflated, followed by the earliest eligible color in any running station's queue, then distance and submission time. When a color runs out, the picker skips it and continues along the route. If three balloons are ready for a request of five, the volunteer receives three and can add more after the next inflation batch.
 
 The volunteer sees stops in visiting order, starting at the oldest submission and visiting the nearest remaining stop in the current row before switching rows. Each stop shows the problem letters and colors to deliver. Tapping a stop zooms the map. With multiple stops left, **Done** beside a table marks its balloons delivered and removes that stop from the route. Use the batch delivery button for the last table. The batch survives reconnects and can be marked delivered together. Use **Return batch** to put all its undelivered balloons back in the queue in submission order. Taking a regular balloon from the available queue adds its table and color to the same route. Use **Add more balloons** to extend the route by quantity. A route spanning multiple halls shows a separate seating plan for each hall.
 
 ## Inflation station
 
-Set `operatorLogin` in `inflation.json` in the config directory passed to `-c`, then restart the server. Only the approved account with that exact login can see the **Inflation** tab, open `/inflation`, and use the station API. A missing file or an empty login disables station access. The demo uses this configuration:
+List the operators in `inflation.json` in the config directory passed to `-c`, then restart the server. The demo allows two logins.
 
 ```json
-{ "operatorLogin": "operator" }
+{ "operatorLogins": ["operator", "operator2"] }
 ```
 
-Sign in with that account on each station. Each browser profile remembers its own numbered station across reloads. A new station starts paused. Enter the St Petersburg opening stock by physical color in **Settings**, then press **Resume**.
+Only approved accounts with an exact, case-sensitive login match can see the **Inflation** tab, open `/inflation`, and use the station API. The server reads the legacy `operatorLogin` field when `operatorLogins` is absent. A missing file, an empty list or a list of blank logins disables station access.
+
+Sign in on separate devices or browser profiles. Each profile remembers its own numbered station across reloads. New stations start paused. Enter the shared St Petersburg opening stock by physical color once in **Settings**, then press **Resume** on each station.
 
 The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from ordinary solves of that color by teams whose `hall` is `spb` in `custom-fields.csv`. The same hall rule applies to the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
 
@@ -187,4 +193,4 @@ The [included demo](release-archive/examples/inflation-replay/replay.json) repla
 
 Run `java -jar balloons.jar -c PATH --demo-replay` to replay the timestamped solves from `PATH/replay.json`. The file uses the same JSON shape as the initial authenticated `/api/balloons` WebSocket snapshot, including contest problems, teams, seats and balloons. Each team's `displayName` and `hall` locate its table. The server scales the original contest times so the last solution arrives at 10:00. All connected delivery and inflation stations share the same clock.
 
-The demo bar shows elapsed time and the number of released solves. **Restart replay** starts the clock at zero for everyone and clears assignments, delivery marks and confirmed inflation from the prior run. Station identities, settings, pause state, opening stock and volunteer accounts persist. Each new server launch also starts a fresh run. Replay uses a separate `h2-replay` database. For a new demo, create the configured operator in it with `java -jar balloons.jar -c PATH --demo-replay volunteer create operator PASSWORD`.
+The demo bar shows elapsed time and the number of released solves. **Restart replay** starts the clock at zero for everyone and clears assignments, delivery marks and confirmed inflation from the prior run. Station identities, settings, pause state, opening stock and volunteer accounts persist. Each new server launch also starts a fresh run. Replay uses a separate `h2-replay` database. For a new demo, run `java -jar balloons.jar -c PATH --demo-replay volunteer create LOGIN PASSWORD` once for each login you need (`operator` and `operator2`).

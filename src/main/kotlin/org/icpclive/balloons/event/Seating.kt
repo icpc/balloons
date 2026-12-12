@@ -2,6 +2,8 @@ package org.icpclive.balloons.event
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.icpclive.balloons.inflation.DeliveryStock
+import org.icpclive.balloons.inflation.INFLATION_HALL
 import java.nio.file.Path
 import kotlin.io.path.notExists
 import kotlin.io.path.readText
@@ -86,20 +88,85 @@ fun loadSeating(path: Path): List<Seat> {
 private data class Candidate(
     val balloon: Balloon,
     val seat: Seat,
-    val color: String,
+    val color: String?,
 )
 
 private val byTime = compareBy<Candidate>({ it.balloon.time }, { it.balloon.runId })
 
+@Serializable
+data class BatchAvailability(
+    val hall: String?,
+    val count: Int,
+)
+
+private class BatchCandidates(
+    state: State,
+    requestedHall: String?,
+    stock: DeliveryStock?,
+    active: List<Balloon> = emptyList(),
+) {
+    val hall: String?
+    val available: List<Candidate>
+    val carried: List<Candidate>
+    val hallStock: DeliveryStock?
+
+    init {
+        val seats = state.contest.seats.associateBy { it.hall to it.place }
+        val teams = state.contest.teams.associateBy { it.id }
+        val problems = state.contest.problems.associateBy { it.id }
+
+        fun mapped(balloon: Balloon): Candidate? {
+            val team = teams[balloon.teamId] ?: return null
+            if (requestedHall != null && requestedHall != team.hall) return null
+            val seat = seats[team.hall to team.displayName] ?: return null
+            val color =
+                if (team.hall == INFLATION_HALL && stock != null) {
+                    stock.problemColors[balloon.problemId]
+                } else {
+                    problems[balloon.problemId]?.color?.lowercase() ?: balloon.problemId
+                }
+            return Candidate(balloon, seat, color)
+        }
+
+        val eligible =
+            state.balloons.values.asSequence()
+                .filter { !it.isFTS && !it.delivered && it.takenBy == null }
+                .mapNotNull(::mapped)
+                .filter { stock == null || it.seat.hall != INFLATION_HALL || (stock.free[it.color] ?: 0L) > 0 }
+                .toList()
+        val oldest = eligible.minWithOrNull(byTime)
+        hall = if (oldest != null) oldest.seat.hall else requestedHall ?: state.contest.seats.firstOrNull()?.hall
+        available = eligible.filter { it.seat.hall == hall }
+        carried = active.mapNotNull(::mapped).filter { it.seat.hall == hall }
+        hallStock = stock?.takeIf { hall == INFLATION_HALL }
+    }
+}
+
+private fun List<Candidate>.capacity(free: Map<String, Long>?): Int {
+    if (free == null) return size
+    val demand = groupingBy { it.color }.eachCount()
+    return demand.entries.sumOf { (color, count) -> minOf(count.toLong(), free[color] ?: 0L).toInt() }
+}
+
+fun State.batchAvailability(
+    hall: String?,
+    stock: DeliveryStock? = null,
+): BatchAvailability {
+    val pool = BatchCandidates(this, hall, stock)
+    return BatchAvailability(pool.hall, pool.available.capacity(pool.hallStock?.free))
+}
+
 private fun List<Candidate>.batchStart(
     count: Int,
     rowPriorities: Map<Int, Map<Int, Int>>,
+    free: Map<String, Long>?,
 ): Candidate {
-    val perSegment = groupingBy { it.seat.row }.eachCount()
+    val segments = groupBy { it.seat.row }
+    val perSegment = segments.mapValues { (_, runs) -> runs.capacity(free) }
     val withFacingSegment =
-        perSegment.mapValues { (row, available) ->
-            val facing = rowPriorities[row].orEmpty().filterValues { it == FACING_SEGMENT }.keys
-            available + (facing.maxOfOrNull { perSegment[it] ?: 0 } ?: 0)
+        segments.mapValues { (row, runs) ->
+            val facing = rowPriorities[row].orEmpty().filterValues { it == FACING_SEGMENT }.keys.mapNotNull(segments::get)
+            facing.maxOfOrNull { (runs + it).capacity(free) } ?: perSegment.getValue(row)
         }
     return minWith(
         compareByDescending<Candidate> { perSegment.getValue(it.seat.row) >= count }
@@ -113,29 +180,39 @@ fun State.selectBatch(
     count: Int,
     hall: String?,
     active: List<Balloon> = emptyList(),
+    stock: DeliveryStock? = null,
 ): List<Balloon> {
     if (count < 1) return emptyList()
-    val seats = contest.seats.associateBy { it.hall to it.place }
-    val teams = contest.teams.associateBy { it.id }
-    val problems = contest.problems.associateBy { it.id }
+    val pool = BatchCandidates(this, hall, stock, active)
+    val candidates = pool.available.toMutableList()
+    if (candidates.isEmpty()) return emptyList()
+    val free = pool.hallStock?.free?.toMutableMap()
+    val byStock =
+        compareByDescending<Candidate> { free?.get(it.color) ?: 0L }
+            .thenBy { pool.hallStock?.queueRank?.get(it.color) ?: Int.MAX_VALUE }
+    val chosen = mutableListOf<Balloon>()
 
-    fun mapped(balloon: Balloon): Candidate? {
-        val team = teams[balloon.teamId] ?: return null
-        if (hall != null && hall != team.hall) return null
-        val seat = seats[team.hall to team.displayName] ?: return null
-        return Candidate(balloon, seat, problems[balloon.problemId]?.color?.lowercase() ?: balloon.problemId)
+    fun take(next: Candidate) {
+        chosen.add(next.balloon)
+        candidates.remove(next)
+        if (free != null) {
+            val color = checkNotNull(next.color)
+            val left = free.getValue(color) - 1
+            free[color] = left
+            if (left == 0L) candidates.removeAll { it.color == color }
+        }
     }
 
-    val candidates = balloons.values.filter { !it.isFTS && !it.delivered && it.takenBy == null }.mapNotNull(::mapped).toMutableList()
-    val oldest = candidates.minWithOrNull(byTime) ?: return emptyList()
-    candidates.removeAll { it.seat.hall != oldest.seat.hall }
-    val carried = active.mapNotNull(::mapped).filter { it.seat.hall == oldest.seat.hall }
-    val chosen = mutableListOf<Balloon>()
     val seed =
-        carried.ifEmpty {
-            val first = candidates.batchStart(count, contest.rowPriorities)
-            chosen.add(first.balloon)
-            candidates.remove(first)
+        pool.carried.ifEmpty {
+            val anchor = candidates.batchStart(count, contest.rowPriorities, free)
+            val first =
+                if (free == null) {
+                    anchor
+                } else {
+                    candidates.filter { it.seat.row == anchor.seat.row }.minWith(byStock.then(byTime))
+                }
+            take(first)
             listOf(first)
         }
     var currentRow = seed.minWith(byTime).seat.row
@@ -144,15 +221,15 @@ fun State.selectBatch(
     val distances = candidates.map { it.seat }.distinct().associateWith { seat -> seedSeats.maxOf { it.distanceTo(seat) } }.toMutableMap()
     while (chosen.size < count && candidates.isNotEmpty()) {
         val ranks = contest.rowPriorities[currentRow].orEmpty()
+        val byRoute = compareBy<Candidate> { ranks[it.seat.row] ?: 0 }.thenBy { distances.getValue(it.seat) }
         val next =
-            candidates.minWith(
-                compareBy<Candidate> { ranks[it.seat.row] ?: 0 }
-                    .thenBy { distances.getValue(it.seat) }
-                    .thenByDescending { colorCounts[it.color] ?: 0 }
-                    .then(byTime),
-            )
-        candidates.remove(next)
-        chosen.add(next.balloon)
+            if (free == null) {
+                candidates.minWith(byRoute.thenByDescending { colorCounts[it.color] ?: 0 }.then(byTime))
+            } else {
+                val row = candidates.minWith(byRoute.then(byTime)).seat.row
+                candidates.filter { it.seat.row == row }.minWith(byStock.thenBy { distances.getValue(it.seat) }.then(byTime))
+            }
+        take(next)
         colorCounts[next.color] = (colorCounts[next.color] ?: 0) + 1
         currentRow = next.seat.row
         distances.replaceAll { seat, distance -> maxOf(distance, next.seat.distanceTo(seat)) }

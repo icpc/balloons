@@ -13,6 +13,7 @@ import org.icpclive.balloons.db.tables.references.INFLATION_STATION
 import org.icpclive.balloons.db.tables.references.INFLATION_STOCK
 import org.icpclive.balloons.db.tables.references.VOLUNTEER
 import org.icpclive.balloons.event.Balloon
+import org.icpclive.balloons.inflation.StockAtPickup
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.exception.IntegrityConstraintViolationException
@@ -28,7 +29,7 @@ class BalloonRepository(
      * @return record containing delivery status (`BALLOON.DELIVERED`) and responsible volunteer login (`VOLUNTEER.LOGIN`)
      */
     suspend fun getDelivery(balloon: Balloon): Record? =
-        jooq.select(BALLOON.DELIVERED, BALLOON.BATCH_ID, BALLOON.VOLUNTEER_ID, VOLUNTEER.LOGIN)
+        jooq.select(BALLOON.DELIVERED, BALLOON.BATCH_ID, BALLOON.VOLUNTEER_ID, VOLUNTEER.LOGIN, BALLOON.TRACK_STOCK, BALLOON.STOCK_COLOR)
             .from(BALLOON)
             .leftJoin(VOLUNTEER).on(BALLOON.VOLUNTEER_ID.eq(VOLUNTEER.ID))
             .where(
@@ -43,6 +44,7 @@ class BalloonRepository(
     suspend fun reserveBalloon(
         balloon: Balloon,
         volunteerId: Long,
+        pickup: StockAtPickup? = null,
     ): Boolean =
         try {
             jooq.mergeInto(BALLOON)
@@ -51,16 +53,38 @@ class BalloonRepository(
                     BALLOON.PROBLEM_ID.eq(balloon.problemId),
                     BALLOON.TEAM_ID.eq(balloon.teamId),
                 )
-                .whenMatchedAnd(BALLOON.VOLUNTEER_ID.isNull.or(BALLOON.VOLUNTEER_ID.eq(volunteerId)))
+                .whenMatchedAnd(BALLOON.VOLUNTEER_ID.isNull.and(BALLOON.DELIVERED.eq(false)))
+                .thenUpdate().set(BALLOON.VOLUNTEER_ID, volunteerId)
+                .set(BALLOON.TRACK_STOCK, pickup?.tracked)
+                .set(BALLOON.STOCK_COLOR, pickup?.color)
+                .whenMatchedAnd(BALLOON.VOLUNTEER_ID.eq(volunteerId).or(BALLOON.VOLUNTEER_ID.isNull))
                 .thenUpdate().set(BALLOON.VOLUNTEER_ID, volunteerId)
                 .whenNotMatchedThenInsert()
                 .set(BALLOON.PROBLEM_ID, balloon.problemId)
                 .set(BALLOON.TEAM_ID, balloon.teamId)
                 .set(BALLOON.VOLUNTEER_ID, volunteerId)
+                .set(BALLOON.TRACK_STOCK, pickup?.tracked)
+                .set(BALLOON.STOCK_COLOR, pickup?.color)
                 .awaitSingle() > 0
         } catch (_: IntegrityConstraintViolationException) {
             false
         }
+
+    suspend fun rememberStockAtPickup(
+        balloon: Balloon,
+        pickup: StockAtPickup,
+    ) {
+        jooq.update(BALLOON)
+            .set(BALLOON.TRACK_STOCK, pickup.tracked)
+            .set(BALLOON.STOCK_COLOR, DSL.coalesce(BALLOON.STOCK_COLOR, pickup.color))
+            .where(
+                BALLOON.PROBLEM_ID.eq(balloon.problemId),
+                BALLOON.TEAM_ID.eq(balloon.teamId),
+                BALLOON.VOLUNTEER_ID.isNotNull.or(BALLOON.DELIVERED.eq(true)),
+                BALLOON.TRACK_STOCK.isNull.or(BALLOON.TRACK_STOCK.eq(pickup.tracked).and(BALLOON.STOCK_COLOR.isNull)),
+            )
+            .awaitSingle()
+    }
 
     /**
      * @return `true` if balloon was dropped, `false` otherwise
@@ -72,6 +96,8 @@ class BalloonRepository(
         jooq.update(BALLOON)
             .setNull(BALLOON.VOLUNTEER_ID)
             .setNull(BALLOON.BATCH_ID)
+            .setNull(BALLOON.TRACK_STOCK)
+            .setNull(BALLOON.STOCK_COLOR)
             .where(
                 BALLOON.PROBLEM_ID.eq(balloon.problemId),
                 BALLOON.TEAM_ID.eq(balloon.teamId),
@@ -128,6 +154,8 @@ class BalloonRepository(
         jooq.update(BALLOON)
             .setNull(BALLOON.VOLUNTEER_ID)
             .setNull(BALLOON.BATCH_ID)
+            .setNull(BALLOON.TRACK_STOCK)
+            .setNull(BALLOON.STOCK_COLOR)
             .where(
                 row(BALLOON.TEAM_ID, BALLOON.PROBLEM_ID).`in`(balloons.map { row(it.teamId, it.problemId) }),
                 BALLOON.BATCH_ID.eq(batchId),
@@ -141,6 +169,7 @@ class BalloonRepository(
         volunteerId: Long,
         batchId: String,
         deliver: Boolean,
+        stockAtPickup: (Balloon) -> StockAtPickup? = { null },
     ): Boolean =
         withContext(Dispatchers.IO) {
             // The regular repository connection is shared with other requests.
@@ -151,13 +180,15 @@ class BalloonRepository(
                         """update balloon set delivered = true
                    where team_id = ? and problem_id = ? and volunteer_id = ? and batch_id = ? and delivered = false"""
                     } else {
-                        """merge into balloon b using (values (cast(? as varchar), cast(? as varchar), cast(? as bigint), cast(? as varchar)))
-                   s(team, problem, owner_id, batch)
+                        """merge into balloon b using (values (cast(? as varchar), cast(? as varchar), cast(? as bigint),
+                           cast(? as varchar), cast(? as boolean), cast(? as varchar)))
+                   s(team, problem, owner_id, batch, track_stock, stock_color)
                    on b.team_id = s.team and b.problem_id = s.problem
                    when matched and b.volunteer_id is null and b.delivered = false
-                       then update set volunteer_id = s.owner_id, batch_id = s.batch
-                   when not matched then insert (team_id, problem_id, volunteer_id, batch_id)
-                       values (s.team, s.problem, s.owner_id, s.batch)"""
+                       then update set volunteer_id = s.owner_id, batch_id = s.batch,
+                           track_stock = s.track_stock, stock_color = s.stock_color
+                   when not matched then insert (team_id, problem_id, volunteer_id, batch_id, track_stock, stock_color)
+                       values (s.team, s.problem, s.owner_id, s.batch, s.track_stock, s.stock_color)"""
                     }
                 connection.prepareStatement(sql).use { statement ->
                     val success =
@@ -166,6 +197,11 @@ class BalloonRepository(
                             statement.setString(2, it.problemId)
                             statement.setLong(3, volunteerId)
                             statement.setString(4, batchId)
+                            if (!deliver) {
+                                val pickup = stockAtPickup(it)
+                                statement.setObject(5, pickup?.tracked)
+                                statement.setString(6, pickup?.color)
+                            }
                             statement.executeUpdate() == 1
                         }
                     if (success) connection.commit() else connection.rollback()

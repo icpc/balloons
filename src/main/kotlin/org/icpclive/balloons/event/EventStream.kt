@@ -15,6 +15,11 @@ import kotlinx.coroutines.withContext
 import org.icpclive.balloons.db.BalloonRepository
 import org.icpclive.balloons.db.tables.references.BALLOON
 import org.icpclive.balloons.db.tables.references.VOLUNTEER
+import org.icpclive.balloons.inflation.DeliveryStock
+import org.icpclive.balloons.inflation.INFLATION_HALL
+import org.icpclive.balloons.inflation.InflationPalette
+import org.icpclive.balloons.inflation.InflationRepository
+import org.icpclive.balloons.inflation.StockAtPickup
 import org.icpclive.cds.ContestUpdate
 import org.icpclive.cds.InfoUpdate
 import org.icpclive.cds.RunUpdate
@@ -30,6 +35,8 @@ class EventStream(
     private val cds: Flow<ContestUpdate>,
     seats: List<Seat> = emptyList(),
     val demoReplay: DemoReplay? = null,
+    private val inflation: InflationRepository? = null,
+    private val palette: InflationPalette = InflationPalette.load(),
 ) {
     private val seats = demoReplay?.contest?.seats ?: seats.withRows()
 
@@ -47,7 +54,8 @@ class EventStream(
 
     fun snapshot(): State = state
 
-    suspend fun <T> betweenDemoResets(action: suspend () -> T): T = if (demoReplay == null) action() else mutex.withLock { action() }
+    // Station changes and carrier reservations must see one another in the same order, including during a replay reset.
+    suspend fun <T> withContestState(action: suspend (State) -> T): T = mutex.withLock { action(state) }
 
     suspend fun restartReplay(expectedGeneration: String? = null): ReplayStatus? =
         mutex.withLock {
@@ -149,13 +157,31 @@ class EventStream(
         volunteerId: Long,
     ): Boolean {
         if (balloon.isFTS || seats.isEmpty() || balloon.takenBy != null || balloon.delivered) {
-            return balloonRepository.reserveBalloon(balloon, volunteerId)
+            return balloonRepository.reserveBalloon(balloon, volunteerId, stockAtPickup(balloon))
         }
-        return balloonRepository.changeBatch(listOf(balloon), volunteerId, activeOrNewBatch(volunteerId), deliver = false)
+        return balloonRepository.changeBatch(listOf(balloon), volunteerId, activeOrNewBatch(volunteerId), deliver = false, ::stockAtPickup)
     }
+
+    private fun stockAtPickup(balloon: Balloon): StockAtPickup? = if (balloon.isFTS) StockAtPickup(false) else ordinaryPickup(balloon)
+
+    private fun ordinaryPickup(balloon: Balloon): StockAtPickup? {
+        val team = state.contest.teams.find { it.id == balloon.teamId } ?: return null
+        if (team.hall != INFLATION_HALL) return StockAtPickup(false)
+        return StockAtPickup(true, colorOf(balloon))
+    }
+
+    private fun colorOf(balloon: Balloon): String? = palette.key(state.contest.problems.find { it.id == balloon.problemId }?.color)
 
     private suspend fun activeOrNewBatch(volunteerId: Long): String =
         balloonRepository.activeBatchId(volunteerId) ?: UUID.randomUUID().toString()
+
+    private suspend fun stockFor(
+        hall: String?,
+        includeQueue: Boolean,
+    ): DeliveryStock? = if (hall == null || hall == INFLATION_HALL) inflation?.deliveryStock(state, palette, includeQueue) else null
+
+    suspend fun batchAvailability(hall: String?): BatchAvailability =
+        mutex.withLock { state.batchAvailability(hall, stockFor(hall, includeQueue = false)) }
 
     suspend fun takeBatch(
         count: Int,
@@ -168,7 +194,7 @@ class EventStream(
         mutex.withLock {
             val active = state.balloons.values.filter { it.batchId != null && it.takenBy == login && !it.delivered }
             if (count <= 0 || active.size != expectedSize || active.firstOrNull()?.batchId != batchId) return false
-            val balloons = state.selectBatch(count, hall, active)
+            val balloons = state.selectBatch(count, hall, active, stockFor(hall, includeQueue = true))
             changeBatch(balloons, volunteerId, login, batchId ?: activeOrNewBatch(volunteerId), deliver = false)
         }
 
@@ -213,7 +239,11 @@ class EventStream(
         deliver: Boolean,
     ): Boolean =
         withContext(NonCancellable) {
-            if (balloons.isEmpty() || !balloonRepository.changeBatch(balloons, volunteerId, batchId, deliver)) return@withContext false
+            if (balloons.isEmpty() ||
+                !balloonRepository.changeBatch(balloons, volunteerId, batchId, deliver, ::stockAtPickup)
+            ) {
+                return@withContext false
+            }
             for (balloon in balloons) {
                 publish(BalloonUpdated(balloon.copy(takenBy = login, batchId = batchId, delivered = deliver)))
             }
@@ -284,6 +314,18 @@ class EventStream(
         val storedBatch = delivery?.get(BALLOON.BATCH_ID)
         val owner = delivery?.get(BALLOON.VOLUNTEER_ID)
         val delivered = delivery?.get(BALLOON.DELIVERED) ?: false
+        if (delivery != null && (owner != null || delivered)) {
+            val pickup =
+                when (delivery.get(BALLOON.TRACK_STOCK)) {
+                    // A saved batch identifies a regular pickup even if a rejudge has since made this run FTS.
+                    null -> if (storedBatch != null) ordinaryPickup(this) else stockAtPickup(this)
+
+                    true -> if (delivery.get(BALLOON.STOCK_COLOR) == null) colorOf(this)?.let { StockAtPickup(true, it) } else null
+
+                    false -> null
+                }
+            if (pickup != null) balloonRepository.rememberStockAtPickup(this, pickup)
+        }
         // The feed determines FTS, including after a rejudge or a restart with older reservations.
         val batchId =
             when {

@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.emptyFlow
 import org.icpclive.balloons.db.DatabaseConfig
 import org.icpclive.balloons.db.databaseModule
 import org.icpclive.balloons.event.DemoReplay
-import org.icpclive.balloons.event.EventStream
 import org.icpclive.balloons.event.loadSeating
 import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.balloons.inflation.InflationPalette
@@ -47,15 +46,9 @@ object Application : CliktCommand("balloons") {
             return
         }
 
-        val eventStream =
-            if (balloonSettings.demoReplay) {
-                val replay = DemoReplay.load(cdsSettings.configDirectory.resolve("replay.json"))
-                EventStream(database.balloonRepository, emptyFlow(), demoReplay = replay)
-            } else {
-                val seats = loadSeating(cdsSettings.configDirectory.resolve("seating.json"))
-                EventStream(database.balloonRepository, cdsSettings.toFlow().addComputedData(), seats)
-            }
-
+        val replay = if (balloonSettings.demoReplay) DemoReplay.load(cdsSettings.configDirectory.resolve("replay.json")) else null
+        val cds = if (replay == null) cdsSettings.toFlow().addComputedData() else emptyFlow()
+        val seats = if (replay == null) loadSeating(cdsSettings.configDirectory.resolve("seating.json")) else emptyList()
         val palette = InflationPalette.load(cdsSettings.configDirectory.resolve("inflation-colors.json"))
         val inflationAccess = InflationAccess.load(cdsSettings.configDirectory)
         embeddedServer(
@@ -66,7 +59,16 @@ object Application : CliktCommand("balloons") {
                 runningLimit = parallelism * 16
             },
         ) {
-            balloonsModule(database, eventStream, balloonSettings.lang, balloonSettings.disableRegistration, inflationAccess, palette)
+            balloonsModule(
+                database,
+                cds,
+                balloonSettings.lang,
+                balloonSettings.disableRegistration,
+                inflationAccess,
+                palette,
+                seats,
+                replay,
+            )
         }.start(wait = true)
     }
 }

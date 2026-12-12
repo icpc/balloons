@@ -93,6 +93,11 @@ fun Route.contestController(
                 if (status == null) call.respond(HttpStatusCode.Conflict) else call.respond(status)
             }
         }
+        get("/api/batches/availability") {
+            val user = call.principal<VolunteerPrincipal>()!!.volunteer
+            if (user.canAccess != true) return@get call.respond(HttpStatusCode.Forbidden)
+            call.respond(eventStream.batchAvailability(call.request.queryParameters["hall"]))
+        }
         post("/api/batches") {
             val user = call.principal<VolunteerPrincipal>()!!.volunteer
             if (user.canAccess != true) return@post call.respond(HttpStatusCode.Forbidden)

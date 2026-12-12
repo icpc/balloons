@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Balloon, Contest, InfoHolder, Seat, Team } from '../types';
 import { RootState } from '../store/store';
 import { useContestMaps } from '../hooks/useContestMaps';
+import { useBatchAvailability } from '../hooks/useBatchAvailability';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import ProblemBox from './ProblemBox';
 import SeatingMap from './SeatingMap';
@@ -64,13 +65,16 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
     byHall.get(seat.hall)!.set(seat.place, seat);
   }
   const hasSeating = hall === null ? byHall.size > 0 : byHall.has(hall);
+  const { availability, refresh } = useBatchAvailability(batchId || hasSeating ? infoHolder.token : null, hall);
   if (!batchId && !hasSeating) return null;
 
   const seatFor = (team?: Team) => team && byHall.get(team.hall)?.get(team.displayName);
-  const eligible = balloons.filter(b => !b.isFTS && !b.delivered && !b.takenBy && seatFor(teamMap[b.teamId])
-    && (hall === null || teamMap[b.teamId].hall === hall));
-  const nextHall = eligible.length ? teamMap[eligible[0].teamId].hall : hall ?? seats[0]?.hall ?? null;
-  const available = eligible.filter(b => teamMap[b.teamId].hall === nextHall).length;
+  const available = availability?.count ?? 0;
+  const availabilityLabel = availability === undefined
+    ? t('common.loading')
+    : availability === null
+      ? t('batch.availabilityFailed')
+      : available === 0 ? t('batch.noneReady') : t('batch.available', { n: available });
   const count = Math.min(Number(quantity), available);
   const groups = new Map<string, Stop>();
   for (const balloon of mine) {
@@ -86,7 +90,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
   const stops = orderedStops([...groups.values()], contest.rowPriorities);
   const keyFor = (stop: Stop) => JSON.stringify([stop.hall, stop.place]);
   const selected = stops.find(s => s.seat && keyFor(s) === focus);
-  const routeHalls = stops.length ? [...new Set(stops.map(s => s.hall))] : [nextHall];
+  const routeHalls = stops.length ? [...new Set(stops.map(s => s.hall))] : availability ? [availability.hall] : [];
   const online = ws?.readyState === WebSocket.OPEN;
 
   async function submit(action: 'take' | 'deliver' | 'return' | Stop) {
@@ -105,6 +109,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
         headers: { 'Authorization': `Bearer ${infoHolder.token}`, 'Content-Type': 'application/json' },
         body,
       });
+      if (response.ok || response.status === 409) refresh();
       if (!response.ok) throw Error();
       if (typeof action === 'object') {
         setFocus(current => current === keyFor(action) ? null : current);
@@ -132,7 +137,8 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
             id="batch-count"
             type="number"
             min="1"
-            max={available || 1}
+            max={available}
+            disabled={available === 0}
             step="1"
             inputMode="numeric"
             value={quantity === '' ? '' : count}
@@ -151,7 +157,7 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
     <section className="batch-panel" aria-labelledby="batch-heading">
       <div className="batch-head">
         <h2 id="batch-heading">{t(batchId ? 'batch.route' : 'batch.takeTitle')}</h2>
-        <span className="batch-total">{batchId ? t('batch.inHand', { n: mine.length }) : t('batch.available', { n: available })}</span>
+        <span className="batch-total">{batchId ? t('batch.inHand', { n: mine.length }) : availabilityLabel}</span>
       </div>
       {!batchId && picker}
       {routeHalls.map((mapHall) => {
@@ -230,12 +236,14 @@ export default function BatchPanel({ contest, infoHolder }: { contest: Contest, 
           </ol>
           <button className="batch-primary batch-finish" disabled={!online || busy} onClick={() => void submit('deliver')}>{t('batch.finish', { n: mine.length })}</button>
           <button className="batch-return" disabled={!online || busy} onClick={() => void submit('return')}>{t('batch.return')}</button>
-          {available > 0 && (
-            <details className="batch-add" key={batchId}>
-              <summary>{t('batch.addMore')}</summary>
-              {picker}
-            </details>
-          )}
+          {available > 0
+            ? (
+                <details className="batch-add" key={batchId}>
+                  <summary>{t('batch.addMore')}</summary>
+                  {picker}
+                </details>
+              )
+            : <p className="batch-message">{availabilityLabel}</p>}
         </>
       )}
       {message && <p className="batch-message" role="status">{message}</p>}

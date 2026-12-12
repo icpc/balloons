@@ -1,5 +1,6 @@
 package org.icpclive.balloons.event
 
+import org.icpclive.balloons.inflation.DeliveryStock
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.test.assertEquals
@@ -62,11 +63,86 @@ class BatchSelectionTest {
         assertEquals(listOf("end"), inProgress.selectBatch(1, null, listOf(carried)).map { it.runId })
     }
 
-    private fun exampleQueue(places: List<String>): State {
+    private fun exampleQueue(
+        places: List<String>,
+        problemIds: List<String> = List(places.size) { "A" },
+    ): State {
         val seats = loadSeating(Path.of("release-archive/examples/seating.json")).withRows()
         val teams = seats.map { Team(it.place, it.place, it.place, it.hall) }
-        val balloons = places.mapIndexed { i, place -> Balloon("run$i", false, place, "A", i.minutes) }
+        val balloons = places.mapIndexed { i, place -> Balloon("run$i", false, place, problemIds[i], i.minutes) }
         return State(Contest("Finals", teams, emptyList(), seats), balloons.associateBy { it.runId })
+    }
+
+    private fun stock(
+        red: Long = 0,
+        blue: Long = 0,
+        green: Long = 0,
+        queue: List<String> = emptyList(),
+    ) = DeliveryStock(
+        free = mapOf("red" to red, "blue" to blue, "green" to green),
+        queueRank = queue.withIndex().associate { it.value to it.index },
+        problemColors = mapOf("R" to "red", "R2" to "red", "B" to "blue", "G" to "green"),
+    )
+
+    @Test
+    fun `each pick spends one physical balloon and ties follow the inflation queue within the row`() {
+        val state = exampleQueue((110..117).map(Int::toString), listOf("B", "R", "R2", "B", "G", "R", "G", "X"))
+        val stock = stock(red = 3, blue = 2, green = 1, queue = listOf("blue", "green", "red"))
+        assertEquals(BatchAvailability("spb", 6), state.batchAvailability(null, stock))
+        assertEquals(
+            listOf("111", "110", "112", "113", "114", "115"),
+            state.selectBatch(20, null, stock = stock).map { it.teamId },
+        )
+    }
+
+    @Test
+    fun `segment capacity uses available units across all requests for a color`() {
+        val state = exampleQueue(listOf("100", "101", "102", "110", "111", "112"), listOf("R", "R2", "R", "B", "G", "G"))
+        val stock = stock(red = 1, blue = 1, green = 2)
+        assertEquals(listOf("100"), state.selectBatch(1, null, stock = stock).map { it.teamId })
+        assertEquals(listOf("111", "110", "112"), state.selectBatch(3, null, stock = stock).map { it.teamId })
+    }
+
+    @Test
+    fun `facing segments share one color quota when estimating whether a route will fit`() {
+        val places = listOf("510", "511", "410", "411", "320", "321", "220", "221")
+        val state = exampleQueue(places, listOf("R", "R", "R", "R", "B", "B", "G", "G"))
+        val stock = stock(red = 2, blue = 2, green = 2)
+        assertEquals(listOf("320", "321", "220", "221"), state.selectBatch(4, null, stock = stock).map { it.teamId })
+    }
+
+    @Test
+    fun `extension picks the nearest eligible segment before comparing stock inside it`() {
+        val seats =
+            listOf(
+                Seat("start", 20.0, 0.0, "spb"),
+                Seat("far", 40.0, 0.0, "spb"),
+                Seat("left", 10.0, 0.0, "spb"),
+                Seat("near", 11.0, 0.0, "spb"),
+            )
+        val teams = seats.map { Team(it.place, it.place, it.place, it.hall) }
+        val problems = listOf("X", "B", "G", "R")
+        val balloons = seats.mapIndexed { i, seat -> Balloon(seat.place, false, seat.place, problems[i], i.minutes) }
+        val carried = balloons.first().copy(takenBy = "alice", batchId = "batch")
+        val state = State(Contest("Finals", teams, emptyList(), seats.withRows()), (balloons + carried).associateBy { it.runId })
+        val stock = stock(blue = 10, green = 3, red = 1)
+        assertEquals(listOf("left", "near"), state.selectBatch(2, null, listOf(carried), stock).map { it.teamId })
+    }
+
+    @Test
+    fun `all halls pick the oldest ready request and other halls work independently of spb stock`() {
+        val base = exampleQueue(listOf("100", "101"), listOf("X", "R"))
+        val seat = Seat("annex", 0.0, 0.0, "annex")
+        val team = Team("annex", "annex", "annex", "annex")
+        val contest = base.contest.copy(teams = base.contest.teams + team, seats = (base.contest.seats + seat).withRows())
+        val other = Balloon("other", false, "annex", "X", 2.minutes)
+        val state = State(contest, base.balloons + (other.runId to other))
+        assertEquals(BatchAvailability("annex", 1), state.batchAvailability(null, stock()))
+        assertEquals(listOf(other), state.selectBatch(5, null, stock = stock()))
+        assertEquals(BatchAvailability("spb", 0), state.batchAvailability("spb", stock()))
+        assertEquals(emptyList(), state.selectBatch(5, "spb", stock = stock()))
+        assertEquals(BatchAvailability("spb", 1), state.batchAvailability(null, stock(red = 2)))
+        assertEquals(BatchAvailability("spb", 2), state.batchAvailability(null))
     }
 
     @Test

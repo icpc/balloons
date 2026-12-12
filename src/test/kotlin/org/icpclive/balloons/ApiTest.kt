@@ -21,7 +21,7 @@ class ApiTest {
     private fun test(
         disableRegistration: Boolean = false,
         block: suspend Api.() -> Unit,
-    ) = apiTest(directory, disableRegistration, block)
+    ) = apiTest(directory, disableRegistration, block = block)
 
     private suspend fun Api.login(
         login: String,
