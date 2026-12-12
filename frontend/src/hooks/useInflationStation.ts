@@ -5,6 +5,9 @@ export interface ColorQueue {
   ru: string
   en: string
   target: number
+  planReady: number
+  liveRemaining: number
+  liveNeeded: number
   stock: number
   free: number
   lost: number

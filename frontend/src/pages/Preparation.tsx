@@ -16,11 +16,14 @@ function rows(view: StationView, draft?: Record<string, string>) {
     const value = draft ? Number(draft[item.color] || 0) : item.target;
     const invalid = !Number.isInteger(value) || value < 0 || value > 2147483647;
     const target = invalid ? 0 : value;
-    const batches = view.active.filter(b => b.color === item.color);
-    const making = batches.reduce((n, b) => n + b.planned, 0);
-    const ready = Math.min(target, Math.max(item.free, 0));
-    const remaining = Math.max(0, target - ready - making);
-    return { item, target, ready, making, batches, remaining, invalid };
+    const batches = view.active.filter(b => b.color === item.color && (target > 0 || b.preparation));
+    const assigned = batches.reduce((n, b) => n + b.planned, 0);
+    const ready = Math.min(target, item.planReady);
+    // A team batch can also cover part of a target. Only count the overlapping units.
+    const making = Math.min(target - ready, assigned);
+    const remaining = target - ready - making;
+    const excess = batches.some(b => b.preparation) && ready + assigned > target;
+    return { item, target, ready, making, batches, remaining, invalid, excess };
   });
 }
 
@@ -76,22 +79,23 @@ export default function Preparation({ view, send, disabled, close }: Props) {
   const plan = rows(view, draft?.values);
   const { total, ready, making, queued } = totals(plan);
   const label = (item: StationView['colors'][number]) => i18n.language === 'ru' ? item.ru : item.en;
-  const visible = plan.filter(r => draft ? !selected || selected.has(r.item.color) : r.target > 0 || r.making > 0);
+  const visible = plan.filter(r => draft ? !selected || selected.has(r.item.color) : r.target > 0 || r.excess);
   visible.sort((a, b) => label(a.item).localeCompare(label(b.item), i18n.language));
-  const exceeds = plan.some(r => r.making > 0 && r.making + r.ready > r.target);
+  const exceeds = plan.some(r => r.excess);
   const invalid = plan.some(r => r.invalid);
 
-  if (view.contestStarted || (!draft && !view.preparing)) {
+  if (!draft && !view.preparing) {
     return (
       <div className="prep-ended">
-        <p>{t(view.contestStarted ? 'inflation.prepStarted' : 'inflation.prepStopped')}</p>
+        <p>{t('inflation.prepStopped')}</p>
+        <button onClick={() => edit()}>{t('inflation.prepEdit')}</button>
         <button onClick={close}>{t('inflation.prepBoard')}</button>
       </div>
     );
   }
 
   function showSelected(checked: boolean) {
-    const colors = plan.filter(r => r.target || r.making || r.invalid).map(r => r.item.color);
+    const colors = plan.filter(r => r.target || r.excess || r.invalid).map(r => r.item.color);
     setSelected(checked ? new Set(colors) : null);
   }
 
@@ -121,6 +125,7 @@ export default function Preparation({ view, send, disabled, close }: Props) {
         <div>
           <h2>{t('inflation.prepTitle')}</h2>
           <p>{t(draft ? 'inflation.prepHelp' : 'inflation.prepActive')}</p>
+          {draft && <p>{t('inflation.prepPriority')}</p>}
         </div>
         {!draft && <button disabled={disabled} onClick={() => edit()}>{t('inflation.prepEdit')}</button>}
       </div>
@@ -161,7 +166,7 @@ export default function Preparation({ view, send, disabled, close }: Props) {
         </thead>
         <tbody>
           {visible.map(({ item, target, making, remaining, batches, invalid: invalidValue }) => (
-            <tr key={item.color} className={target && item.free >= target ? 'prep-complete' : ''}>
+            <tr key={item.color} className={target && item.planReady >= target ? 'prep-complete' : ''}>
               <th scope="row">
                 <ColorLabel item={item} />
                 {batches.length > 0 && (
@@ -187,7 +192,7 @@ export default function Preparation({ view, send, disabled, close }: Props) {
                     )
                   : target}
               </td>
-              <td>{item.free}</td>
+              <td>{item.planReady}</td>
               <td>{making || '—'}</td>
               <td>{remaining || '—'}</td>
             </tr>

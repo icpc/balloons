@@ -32,6 +32,9 @@ data class ColorQueue(
     val free: Long = 0,
     val lost: Long = 0,
     val target: Int = 0,
+    val planReady: Long = 0,
+    val liveRemaining: Int = 0,
+    val liveNeeded: Int = 0,
 )
 
 @Serializable
@@ -54,6 +57,16 @@ data class DeliveryStock(
     val free: Map<String, Long>,
     val queueRank: Map<String, Int>,
     val problemColors: Map<String, String?>,
+)
+
+internal data class PreparationTarget(
+    val quantity: Int,
+    val issuedBefore: Int,
+)
+
+internal data class ColorDeferral(
+    val batches: Long,
+    val preparation: Boolean,
 )
 
 internal class InflationDemand(
@@ -95,9 +108,9 @@ internal class InflationDemand(
         stock: Map<String, Int>,
         produced: Map<String, Long>,
         active: List<InflationBatch>,
-        deferrals: Map<String, Long>,
+        deferrals: Map<String, ColorDeferral>,
         previous: String?,
-        targets: Map<String, Int> = emptyMap(),
+        targets: Map<String, PreparationTarget> = emptyMap(),
     ): List<ColorQueue> {
         val keys =
             palette.colors.keys + problemColors.values.filterNotNull() + stock.keys + active.map { it.color } + produced.keys + targets.keys
@@ -105,14 +118,36 @@ internal class InflationDemand(
         val oldest = mutableMapOf<String, Duration>()
         return keys.map { key ->
             val times = requests[key].orEmpty()
-            val covered = ((stock[key] ?: 0).toLong() + (produced[key] ?: 0) + (reserved[key] ?: 0)).coerceAtLeast(0)
-            val target = targets[key] ?: 0
-            val remaining = (maxOf(target, times.size) - covered).coerceAtLeast(0).toInt()
-            if (times.size > covered) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
+            val confirmed = (stock[key] ?: 0).toLong() + (produced[key] ?: 0L)
+            val assigned = reserved[key] ?: 0L
+            val covered = (confirmed + assigned).coerceAtLeast(0)
+            val liveNeeded = (times.size - confirmed.coerceAtLeast(0)).coerceAtLeast(0).toInt()
+            val liveRemaining = (times.size - covered).coerceAtLeast(0).toInt()
+            if (liveRemaining > 0) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
+
+            // Count available stock at activation plus production since then. Later pickups
+            // consume real inventory without turning a one-off target into a minimum stock.
+            val target = targets[key]
+            val planReady = (confirmed - (target?.issuedBefore ?: 0)).coerceAtLeast(0)
+            val forPlan = ((target?.quantity ?: 0) - planReady - assigned).coerceAtLeast(0).toInt()
+            val deferred = deferrals[key]?.takeUnless { it.preparation && liveRemaining > 0 }
             val label = palette.label(key)
-            ColorQueue(key, label.ru, label.en, stock[key] ?: 0, remaining, deferrals[key] ?: 0, target = target)
+            ColorQueue(
+                key,
+                label.ru,
+                label.en,
+                stock[key] ?: 0,
+                remaining = maxOf(liveRemaining, forPlan),
+                deferredFor = deferred?.batches ?: 0L,
+                target = target?.quantity ?: 0,
+                planReady = planReady,
+                liveRemaining = liveRemaining,
+                liveNeeded = liveNeeded,
+            )
         }.sortedWith(
-            compareByDescending<ColorQueue> { it.remaining }.thenByDescending { it.color == previous }
+            compareByDescending<ColorQueue> { it.liveRemaining }
+                .thenByDescending { if (it.liveRemaining == 0) it.remaining else 0 }
+                .thenByDescending { it.color == previous }
                 .thenBy { oldest[it.color] }.thenBy { it.color },
         )
     }

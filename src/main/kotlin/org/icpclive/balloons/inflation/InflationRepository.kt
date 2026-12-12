@@ -57,18 +57,12 @@ class InflationRepository(
             }
         }
 
-    internal suspend fun contestStarted() = withStations { db -> markStarted(db, db.fetchSingle(P)) }
+    internal suspend fun contestStarted() = withStations { db -> markStarted(db.fetchSingle(P)) }
 
-    private fun markStarted(
-        db: DSLContext,
-        plan: InflationPlanRecord,
-    ) {
+    // The feed status is informational. Operators control the plan independently.
+    private fun markStarted(plan: InflationPlanRecord) {
         if (plan.contestStarted == true) return
         plan.contestStarted = true
-        if (db.deleteFrom(T).execute() > 0) {
-            db.deleteFrom(D).execute()
-            plan.revision = plan.revision!! + 1
-        }
         plan.update()
     }
 
@@ -81,7 +75,7 @@ class InflationRepository(
         withStations { db ->
             val state = contest()
             val plan = db.fetchSingle(P)
-            if (state.hasStarted) markStarted(db, plan)
+            if (state.hasStarted) markStarted(plan)
             val station =
                 db.fetchOne(S, S.ID.eq(stationId)) ?: run {
                     db.insertInto(S).set(S.ID, stationId).execute()
@@ -174,9 +168,9 @@ private fun DSLContext.activeBatches(): List<InflationBatch> =
             InflationBatch(it.value1()!!, it.value2()!!, it.value3()!!, it.value4()!!, 0, it.value5()!!)
         }
 
-private fun DSLContext.deferrals(station: InflationStationRecord): Map<String, Long> =
+private fun DSLContext.deferrals(station: InflationStationRecord): Map<String, ColorDeferral> =
     selectFrom(D).where(D.STATION_ID.eq(station.id).and(D.RESUME_AFTER.gt(station.completed)))
-        .fetch().associate { it.color to it.resumeAfter - station.completed!! }
+        .fetch().associate { it.color to ColorDeferral(it.resumeAfter - station.completed!!, it.preparation == true) }
 
 private class StationSession(
     private val db: DSLContext,
@@ -188,22 +182,22 @@ private class StationSession(
     private val number = checkNotNull(station.number)
     private val now = OffsetDateTime.now(ZoneOffset.UTC)
 
-    private var targets = db.selectFrom(T).fetch().associate { it.color to it.quantity }
+    private var targets = db.selectFrom(T).fetch().associate { it.color to PreparationTarget(it.quantity, it.issuedBefore!!) }
     private val preparing get() = targets.isNotEmpty()
 
-    private fun replaceTargets(next: Map<String, Int>) {
+    private fun replaceTargets(next: Map<String, PreparationTarget>) {
         db.deleteFrom(T).execute()
-        for ((key, count) in next) {
-            db.insertInto(T, T.COLOR, T.QUANTITY).values(key, count).execute()
+        for ((key, target) in next) {
+            db.insertInto(T, T.COLOR, T.QUANTITY, T.ISSUED_BEFORE).values(key, target.quantity, target.issuedBefore).execute()
         }
-        // Skipping a preparation color must not postpone the first live delivery.
-        if (next.isEmpty()) db.deleteFrom(D).execute()
+        // Preserve deliberate skips of live orders when the operator ends preparation.
+        db.deleteFrom(D).where(D.PREPARATION.eq(true).and(D.COLOR.notIn(next.keys))).execute()
         targets = next
         plan.revision = plan.revision!! + 1
     }
 
     private fun prepare(command: InflationCommand) {
-        if (!demand.loaded || plan.contestStarted == true || command.revision != plan.revision) throw StationConflict()
+        if (command.revision != plan.revision) throw StationConflict()
         val next = mutableMapOf<String, Int>()
         for ((value, count) in requireNotNull(command.targets)) {
             val key = requireNotNull(palette.key(value))
@@ -213,7 +207,13 @@ private class StationSession(
         val positive = next.filterValues { it > 0 }
         require(positive.isNotEmpty())
         if (!preparing) station.paused = false
-        replaceTargets(positive)
+        val issued = db.issuedByColor(demand)
+        replaceTargets(
+            positive.mapValues { (key, quantity) ->
+                // Edits must not start refilling the balloons already handed to runners.
+                PreparationTarget(quantity, targets[key]?.issuedBefore ?: issued[key] ?: 0)
+            },
+        )
     }
 
     private fun activeBatch(id: String?): InflationBatchRecord {
@@ -224,23 +224,25 @@ private class StationSession(
     private fun start(
         color: String,
         count: Int,
+        preparation: Boolean,
     ): InflationBatch {
         val id = UUID.randomUUID().toString()
         db.insertInto(B)
             .set(B.ID, id).set(B.STATION_ID, station.id)
-            .set(B.COLOR, color).set(B.PLANNED, count).set(B.PREPARATION, preparing)
+            .set(B.COLOR, color).set(B.PLANNED, count).set(B.PREPARATION, preparation)
             .set(B.STARTED_AT, now).set(B.STATUS, "active").execute()
         station.lastColor = color
-        return InflationBatch(id, number, color, count, 0, preparing)
+        return InflationBatch(id, number, color, count, 0, preparation)
     }
 
     private fun finish(command: InflationCommand) {
         val batch = activeBatch(command.batchId)
         if (command.type == "skip") {
-            if (batch.preparation != true || preparing) {
+            if (batch.preparation != true || batch.color in targets) {
                 val after = station.completed!! + station.skipLength!!
-                db.insertInto(D, D.STATION_ID, D.COLOR, D.RESUME_AFTER).values(station.id, batch.color, after)
-                    .onDuplicateKeyUpdate().set(D.RESUME_AFTER, after).execute()
+                db.insertInto(D, D.STATION_ID, D.COLOR, D.RESUME_AFTER, D.PREPARATION)
+                    .values(station.id, batch.color, after, batch.preparation)
+                    .onDuplicateKeyUpdate().set(D.RESUME_AFTER, after).set(D.PREPARATION, batch.preparation).execute()
             }
             batch.status = "skipped"
             station.undoId = null
@@ -264,7 +266,7 @@ private class StationSession(
         if (done.preparation != true) {
             db.update(B).set(B.STATUS, "released").set(B.ENDED_AT, now)
                 .where(B.STATION_ID.eq(station.id).and(B.STATUS.eq("active"))).execute()
-            start(done.color, done.confirmed!!)
+            start(done.color, done.confirmed!!, preparation = false)
         }
         done.status = "undone"
         done.update()
@@ -357,11 +359,13 @@ private class StationSession(
 
         fun queue() = demand.queue(supply.stock, supply.netProduced, active, deferrals, station.lastColor, targets)
         var colors = queue()
-        if (demand.loaded && station.paused == false && active.none { it.station == number }) {
+        if (station.paused == false && active.none { it.station == number }) {
             val next = colors.firstOrNull { it.remaining > 0 && it.deferredFor == 0L }
             if (next != null) {
-                val count = minOf(station.batchSize!!, next.remaining)
-                active.add(start(next.color, count))
+                // Never pad a live batch with speculative work, even for the same color.
+                val preparation = next.liveRemaining == 0
+                val count = minOf(station.batchSize!!, if (preparation) next.remaining else next.liveRemaining)
+                active.add(start(next.color, count, preparation))
                 colors = queue()
             }
         }
@@ -372,7 +376,15 @@ private class StationSession(
                 db.fetchOne(B, B.ID.eq(it))
             }?.let { InflationBatch(it.id, number, it.color, it.planned, it.confirmed!!, it.preparation!!) }
         val free = supply.free(demand)
-        val rows = colors.map { it.copy(free = free[it.color] ?: 0L, lost = supply.lost[it.color] ?: 0L) }
+        val rows =
+            colors.map {
+                val available = free[it.color] ?: 0L
+                it.copy(
+                    free = available,
+                    lost = supply.lost[it.color] ?: 0L,
+                    planReady = if (it.target > 0) it.planReady else available.coerceAtLeast(0),
+                )
+            }
         return InflationView(
             number,
             station.paused!!,

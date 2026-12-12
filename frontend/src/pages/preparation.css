@@ -50,6 +50,9 @@
 .prep-footer p[role=alert] { color: #983b19; }
 .prep-footer { position: sticky; bottom: 0; border-top: 1px solid var(--line); padding-block: 1rem; background: var(--surface); }
 .infl-station .prep-alert { padding: .75rem 1rem; margin-block: 1rem; background: #fff0d6; color: #733f12; border-radius: .55rem; }
+.prep-assignment { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem; margin-top: 1.15rem; color: var(--muted); }
+.prep-assignment strong { background: var(--prep-tint); color: var(--prep-accent); border-radius: .45rem; padding: .25rem .7rem; }
+.infl-lists li small { color: var(--muted); }
 .prep-status { margin-top: 1.25rem; }
 .prep-status > div { gap: .3rem 1.35rem; color: var(--muted); }
 .prep-status strong { margin-inline-end: auto; color: var(--prep-accent); }

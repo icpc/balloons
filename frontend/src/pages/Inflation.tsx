@@ -78,11 +78,12 @@ function Station({ token }: { token: string }) {
   const deferred = view?.colors.filter(c => c.remaining > 0 && c.deferredFor > 0) ?? [];
   const handoff = mine?.preparation && !view?.preparing;
   const unfinished = view?.active.filter(b => b.preparation && b.station !== view.number) ?? [];
+  const liveWaiting = view?.colors.reduce((n, c) => n + c.liveRemaining, 0) ?? 0;
   function idleMessage() {
-    if (!view?.contestLoaded && !view?.contestStarted) return t('inflation.prepWaiting');
-    if (view?.preparing && view.colors.every(c => c.free >= c.target)) return t('inflation.prepDone');
     if (view?.paused) return t('inflation.paused');
     if (deferred.length) return t('inflation.deferredOnly');
+    if (view?.preparing && view.colors.every(c => c.planReady >= c.target)) return t('inflation.prepDone');
+    if (!view?.preparing && !view?.contestLoaded && !view?.contestStarted) return t('inflation.prepWaiting');
     return t(view?.preparing ? 'inflation.prepOther' : 'inflation.waiting');
   }
 
@@ -113,11 +114,9 @@ function Station({ token }: { token: string }) {
           {view && <span>{t('inflation.station', { n: view.number })}</span>}
         </h1>
         <div className="infl-tools">
-          {view && ((view.contestLoaded && !view.contestStarted) || screen === 'prep') && (
-            <button className="prep-open" aria-pressed={screen === 'prep'} onClick={() => switchScreen(screen === 'prep' ? 'board' : 'prep')}>
-              {t(screen === 'prep' ? 'inflation.board' : 'inflation.prep')}
-            </button>
-          )}
+          <button className="prep-open" disabled={!view} aria-pressed={screen === 'prep'} onClick={() => switchScreen(screen === 'prep' ? 'board' : 'prep')}>
+            {t(screen === 'prep' ? 'inflation.board' : 'inflation.prep')}
+          </button>
           <button aria-pressed={screen === 'queue'} onClick={() => switchScreen(screen === 'queue' ? 'board' : 'queue')}>{t(screen === 'queue' ? 'inflation.board' : 'inflation.queue')}</button>
           <button aria-pressed={screen === 'settings'} onClick={() => switchScreen(screen === 'settings' ? 'board' : 'settings')}>{t(screen === 'settings' ? 'common.close' : 'inflation.settings')}</button>
         </div>
@@ -130,6 +129,15 @@ function Station({ token }: { token: string }) {
         : (
             <>
               {view.preparing && <PreparationStatus view={view} />}
+              {view.preparing && mine && (
+                <div className="prep-assignment" role="status">
+                  <strong>{t(mine.preparation ? 'inflation.prepBatch' : 'inflation.teamBatch')}</strong>
+                  {mine.preparation && activeColor && activeColor.liveNeeded > 0 && (
+                    <span>{t('inflation.prepSameColor')}</span>
+                  )}
+                  {liveWaiting > 0 && <span>{t('inflation.teamWaiting', { n: liveWaiting })}</span>}
+                </div>
+              )}
               {handoff && <p className="prep-alert" role="status">{t('inflation.prepHandoff')}</p>}
               {!view.preparing && !handoff && unfinished.length > 0 && (
                 <p className="prep-alert" role="status">
@@ -215,6 +223,7 @@ function Station({ token }: { token: string }) {
                       {view.colors.filter(c => c.remaining > 0).map(c => (
                         <li key={c.color}>
                           <ColorLabel item={c} />
+                          {view.preparing && c.liveRemaining > 0 && <small>{t('inflation.teamUnits', { n: c.liveRemaining })}</small>}
                           <strong>{c.remaining}</strong>
                         </li>
                       ))}
