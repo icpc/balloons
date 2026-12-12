@@ -36,6 +36,7 @@ dependencies {
     implementation(libs.logback)
     implementation(libs.live.cds)
     implementation(libs.live.clics.api)
+    implementation(libs.commons.csv)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.h2)
     implementation(libs.bundles.jooq)
@@ -82,6 +83,10 @@ jooq {
 
 tasks.compileKotlin {
     dependsOn(tasks.jooqCodegen)
+    // Reuse the pinned CLICS model with Balloons' own connection lifecycle.
+    // live-v3 makes the decoder internal and exposes only its long-lived reader.
+    val clicsJar = "org.icpclive.cds.clics-${libs.versions.live.get()}.jar"
+    friendPaths.from(libraries.filter { it.name == clicsJar })
 }
 
 tasks.withType<org.jmailen.gradle.kotlinter.tasks.ConfigurableKtLintTask> {

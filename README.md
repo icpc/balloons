@@ -27,6 +27,19 @@ CDS publishes the corresponding `first-to-solve-<problem-id>` award. If the winn
 Balloons looks up the accepted submission in the same contest. Failed requests are retried. These requests are read-only. Multiple halls in one feed share the same awards.
 Other sources (including direct PCMS, multiple feeds and the demo replay) use the data from the feed alone.
 
+### Reconnecting to a live CLICS feed
+
+With a single live HTTP(S) CLICS source, Balloons opens the full event history on each connection.
+CDS can reuse event tokens after a restart. Balloons deduplicates tokens within each connection and compares
+the replayed submissions by submission ID, so a shorter history can reuse numbers for new solutions.
+Existing deliveries, reservations and inflation stock stay in place. The same contest must keep stable submission IDs.
+Missing entries alone do not cancel a delivery. Explicit withdrawals and changed verdicts still update the queue.
+
+If the connection closes or goes silent for 150 seconds (including heartbeats), Balloons waits five seconds before reconnecting.
+Look for `Opening CLICS event feed` and then `CLICS replay complete` in the server log.
+The server reads CDS over HTTP GET. No CDS change, new flag or database migration is required.
+Use the existing configuration and H2 database for the same contest. Do not run `reset-contest` during recovery.
+
 ## Launch
 
 When using ZIP release, you can use provided scripts:

@@ -12,6 +12,7 @@ import org.icpclive.cds.api.Color
 import org.icpclive.cds.ktor.NetworkSettings
 import org.icpclive.cds.ktor.createHttpClient
 import org.icpclive.cds.ktor.setupAuth
+import org.icpclive.cds.plugins.clics.ClicsFeed
 import org.icpclive.cds.plugins.clics.ClicsSettings
 import org.icpclive.cds.settings.CDSSettings
 import org.icpclive.cds.settings.UrlOrLocalPath
@@ -36,13 +37,13 @@ internal val Balloon.teamProblem get() = TeamProblem(teamId, problemId)
 class CdsRest private constructor(
     private val base: UrlOrLocalPath.Url,
     private val network: NetworkSettings,
-    version: FeedVersion,
+    private val feed: ClicsFeed,
 ) {
     private val json =
         Json {
             ignoreUnknownKeys = true
             explicitNulls = false
-            serializersModule = clicsEventsSerializersModule(version, "")
+            serializersModule = clicsEventsSerializersModule(FeedVersion.valueOf(feed.feedVersion.name), "")
         }
 
     companion object {
@@ -54,9 +55,11 @@ class CdsRest private constructor(
             val url = feed.source as? UrlOrLocalPath.Url ?: return null
             val path = feed.eventFeedPath ?: "contests/${feed.contestId}"
             val base = if (path.isEmpty()) url else url.subDir(path)
-            return CdsRest(base, settings.network, FeedVersion.valueOf(feed.feedVersion.name))
+            return CdsRest(base, settings.network, feed)
         }
     }
+
+    internal fun updates() = liveClicsUpdates(base.subDir(feed.eventFeedName), network, json)
 
     internal suspend fun poll(stream: EventStream) {
         network.createHttpClient { expectSuccess = true }.use { client ->

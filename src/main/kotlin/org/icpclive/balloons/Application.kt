@@ -14,6 +14,7 @@ import org.icpclive.balloons.db.databaseModule
 import org.icpclive.balloons.event.CdsRest
 import org.icpclive.balloons.event.DemoReplay
 import org.icpclive.balloons.event.loadSeating
+import org.icpclive.balloons.event.withClicsTuning
 import org.icpclive.balloons.inflation.InflationAccess
 import org.icpclive.balloons.inflation.InflationPalette
 import org.icpclive.balloons.tools.H2Shell
@@ -49,7 +50,13 @@ object Application : CliktCommand("balloons") {
 
         val replay = if (balloonSettings.demoReplay) DemoReplay.load(cdsSettings.configDirectory.resolve("replay.json")) else null
         var rest: CdsRest? = null
-        val cds = if (replay == null) cdsSettings.toFlow { rest = CdsRest.from(it) }.addComputedData() else emptyFlow()
+        val cds =
+            if (replay == null) {
+                val standard = cdsSettings.toFlow { rest = CdsRest.from(it) }
+                (rest?.updates()?.withClicsTuning(cdsSettings) ?: standard).addComputedData()
+            } else {
+                emptyFlow()
+            }
         val seats = if (replay == null) loadSeating(cdsSettings.configDirectory.resolve("seating.json")) else emptyList()
         val palette = InflationPalette.load(cdsSettings.configDirectory.resolve("inflation-colors.json"))
         val inflationAccess = InflationAccess.load(cdsSettings.configDirectory)
