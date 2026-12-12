@@ -153,6 +153,64 @@ class InflationTest {
         }
 
     @Test
+    fun `station refills stock spent on a solve that was recalled`() =
+        runBlocking {
+            state = contest(2, 0)
+            val runner = testDatabase.addVolunteer("runner")
+            val issued = state.balloons.getValue("A1")
+            val waiting = state.balloons.getValue("A2").copy(takenBy = null, delivered = false)
+            state = state.copy(balloons = mapOf(issued.runId to issued, waiting.runId to waiting))
+            assertTrue(database.balloonRepository.reserveBalloon(issued, runner, StockAtPickup(true, yellow)))
+            assertTrue(database.balloonRepository.deliverBalloon(issued, runner))
+            repo.apply(first, InflationCommand("stock", color = yellow, expected = 0, quantity = 1), palette) { state }
+            assertEquals(1, send("sync").row(yellow).remaining)
+
+            state = state.copy(balloons = mapOf(waiting.runId to waiting))
+            assertEquals(0L, repo.deliveryStock(state, palette).free[yellow])
+            assertEquals(1, send("sync").row(yellow).remaining)
+            val batch = send("resume").mine()
+            assertEquals(yellow, batch.color)
+            assertEquals(1, batch.planned)
+            assertTrue(send("finish", batch = batch.id).active.isEmpty())
+            assertEquals(1L, repo.deliveryStock(state, palette).free[yellow])
+        }
+
+    @Test
+    fun `an overdrawn color covers live demand before preparation and replaces a loss once`() =
+        runBlocking {
+            state = contest(2, 0, 1)
+            val runner = testDatabase.addVolunteer("runner")
+            val issued = state.balloons.getValue("A1")
+            val unknown = state.balloons.getValue("C1")
+            val waiting = state.balloons.getValue("A2").copy(takenBy = null, delivered = false)
+            assertTrue(database.balloonRepository.reserveBalloon(issued, runner, StockAtPickup(true, yellow)))
+            assertTrue(database.balloonRepository.reserveBalloon(unknown, runner, StockAtPickup(false)))
+            state = state.copy(balloons = mapOf(unknown.runId to unknown))
+            val idle = send("sync")
+            assertEquals(0, idle.unassigned)
+            assertEquals(-1L, idle.row(yellow).free)
+            assertEquals(0, idle.row(yellow).liveNeeded)
+
+            state = state.copy(balloons = state.balloons + (waiting.runId to waiting))
+            val plan = InflationCommand("prepare", targets = mapOf(yellow to 1), revision = idle.revision)
+            val live = repo.apply(first, plan, palette) { state }
+            assertFalse(live.mine().preparation)
+            assertEquals(2, live.mine().planned)
+            assertEquals(2, live.row(yellow).liveNeeded)
+            assertEquals(0, live.row(yellow).liveRemaining)
+            val ready = send("finish", batch = live.mine().id)
+            assertTrue(ready.active.isEmpty())
+            assertEquals(1L, ready.row(yellow).free)
+            assertEquals(1L, ready.row(yellow).planReady)
+
+            val loss = InflationCommand("loss", quantity = 1, color = yellow, expected = 0, operationId = UUID.randomUUID().toString())
+            val replacement = repo.apply(first, loss, palette) { state }
+            assertEquals(1, replacement.mine().planned)
+            assertFalse(replacement.mine().preparation)
+            assertTrue(send("finish", batch = replacement.mine().id).active.isEmpty())
+        }
+
+    @Test
     fun `delivery reads active colors and earliest eligible queue position across stations without reserving work`() =
         runBlocking {
             state = contest(0, 0)

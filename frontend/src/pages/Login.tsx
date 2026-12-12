@@ -7,7 +7,8 @@ import { useTranslation } from 'react-i18next';
 const Login = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const returnToStation = (location.state as { returnTo?: string } | null)?.returnTo === '/inflation';
+  const requested = (location.state as { returnTo?: string } | null)?.returnTo;
+  const returnTo = requested === '/inflation' || requested === '/delivery-map' ? requested : '/';
   const { t } = useTranslation();
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -15,7 +16,7 @@ const Login = ({ infoHolder }: { infoHolder: InfoHolder }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   if (infoHolder.info.login) {
-    return <Navigate to={returnToStation ? '/inflation' : '/'} replace />;
+    return <Navigate to={returnTo} replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -40,7 +41,7 @@ const Login = ({ infoHolder }: { infoHolder: InfoHolder }) => {
       if (response.ok) {
         const data = await response.json() as { token: string };
         infoHolder.setToken(data.token);
-        if (!returnToStation) void navigate('/');
+        if (returnTo === '/') void navigate('/');
       }
     } catch (err) {
       console.error(err);

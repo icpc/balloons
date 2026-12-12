@@ -140,7 +140,7 @@ class EventStream(
                 when (command) {
                     is TakeBalloon -> reserveBalloon(balloon, volunteerId)
                     is DropBalloon -> balloonRepository.dropBalloon(balloon, volunteerId)
-                    is DeliverBalloon -> balloonRepository.deliverBalloon(balloon, volunteerId)
+                    is DeliverBalloon -> balloonRepository.deliverBalloon(balloon, volunteerId, command.onBehalfOf)
                 }
 
             if (!commandResult) {

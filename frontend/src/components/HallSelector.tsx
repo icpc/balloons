@@ -21,7 +21,8 @@ const HallSelector = () => {
   }, [contest.teams]);
 
   useEffect(() => {
-    if (contest.teams.length && selectedHall && !halls.includes(selectedHall)) {
+    // Wait for the initial contest snapshot before validating a saved hall.
+    if (selectedHall && contest.teams.length && !halls.includes(selectedHall)) {
       dispatch(setSelectedHall(null));
     }
   }, [contest.teams.length, halls, selectedHall, dispatch]);

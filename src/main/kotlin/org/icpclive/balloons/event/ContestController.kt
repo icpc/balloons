@@ -25,6 +25,8 @@ import org.icpclive.balloons.Language
 import org.icpclive.balloons.auth.VolunteerPrincipal
 import org.icpclive.balloons.auth.WebSocketAuthenticator
 import org.icpclive.balloons.inflation.InflationAccess
+import org.icpclive.balloons.inflation.InflationPalette
+import org.icpclive.balloons.inflation.PaletteColor
 import org.icpclive.cds.util.getLogger
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
@@ -36,6 +38,7 @@ data class UserInfo(
     val canAccess: Boolean? = null,
     val canManage: Boolean? = null,
     val canInflate: Boolean = false,
+    val deliveryPalette: List<PaletteColor>? = null,
     val language: Language,
     val demoReplay: Boolean = false,
 )
@@ -77,6 +80,7 @@ fun Route.contestController(
     lang: Language,
     disableRegistration: Boolean,
     inflationAccess: InflationAccess,
+    palette: InflationPalette,
 ) {
     authenticate(optional = true) {
         get("/api/info") {
@@ -86,12 +90,14 @@ fun Route.contestController(
                 call.respond(UserInfo(canRegister = !disableRegistration, language = lang))
             } else {
                 val volunteer = principal.volunteer
+                val canViewMap = volunteer.canManage == true && volunteer.canAccess == true
                 call.respond(
                     UserInfo(
                         login = volunteer.login,
                         canAccess = volunteer.canAccess,
                         canManage = volunteer.canManage,
                         canInflate = inflationAccess.allows(volunteer),
+                        deliveryPalette = if (canViewMap) palette.colors.values.toList() else null,
                         language = lang,
                         demoReplay = eventStream.demoReplay != null && volunteer.canAccess == true,
                     ),

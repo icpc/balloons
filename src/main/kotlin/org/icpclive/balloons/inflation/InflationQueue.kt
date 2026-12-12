@@ -80,7 +80,6 @@ internal class InflationDemand(
         state.balloons.values.asSequence()
             .filter { !it.isFTS && it.teamId in spbTeams }
             .groupBy { problemColors[it.problemId] }
-    val unassigned = requests[null]?.size ?: 0
 
     // Old delivery rows may have neither a recorded color nor a batch. The feed identifies ordinary manual pickups.
     private val legacyIssued by lazy {
@@ -92,6 +91,8 @@ internal class InflationDemand(
         problem: String,
         batched: Boolean,
     ): String? = if (team in spbTeams && (batched || (team to problem) in legacyIssued)) problemColors[problem] else null
+
+    fun unassigned(issued: Set<Pair<String, String>>): Int = requests[null].orEmpty().count { (it.teamId to it.problemId) !in issued }
 
     fun free(
         stock: Map<String, Int>,
@@ -107,27 +108,33 @@ internal class InflationDemand(
     fun queue(
         stock: Map<String, Int>,
         produced: Map<String, Long>,
+        free: Map<String, Long>,
+        issued: Set<Pair<String, String>>,
         active: List<InflationBatch>,
         deferrals: Map<String, ColorDeferral>,
         previous: String?,
         targets: Map<String, PreparationTarget> = emptyMap(),
     ): List<ColorQueue> {
-        val keys =
-            palette.colors.keys + problemColors.values.filterNotNull() + stock.keys + active.map { it.color } + produced.keys + targets.keys
+        val keys = palette.colors.keys + free.keys + active.map { it.color } + targets.keys
         val reserved = active.groupingBy { it.color }.fold(0L) { total, batch -> total + batch.planned }
         val oldest = mutableMapOf<String, Duration>()
         return keys.map { key ->
-            val times = requests[key].orEmpty()
-            val confirmed = (stock[key] ?: 0).toLong() + (produced[key] ?: 0L)
+            // A recalled solve can disappear from demand while its balloon still uses stock.
+            val pending = requests[key].orEmpty().filterNot { (it.teamId to it.problemId) in issued }
+            val available = free[key] ?: 0L
             val assigned = reserved[key] ?: 0L
-            val covered = (confirmed + assigned).coerceAtLeast(0)
-            val liveNeeded = (times.size - confirmed.coerceAtLeast(0)).coerceAtLeast(0).toInt()
-            val liveRemaining = (times.size - covered).coerceAtLeast(0).toInt()
-            if (liveRemaining > 0) oldest[key] = times.sortedBy { it.time }[covered.toInt()].time
+            val shortage = if (pending.isEmpty()) 0L else (pending.size - available).coerceAtLeast(0)
+            val liveNeeded = shortage.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val liveRemaining = (shortage - assigned).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+            if (liveRemaining > 0) {
+                val covered = (available + assigned).coerceAtLeast(0)
+                oldest[key] = pending.sortedBy { it.time }[covered.toInt()].time
+            }
 
             // Count available stock at activation plus production since then. Later pickups
             // consume real inventory without turning a one-off target into a minimum stock.
             val target = targets[key]
+            val confirmed = (stock[key] ?: 0).toLong() + (produced[key] ?: 0L)
             val planReady = (confirmed - (target?.issuedBefore ?: 0)).coerceAtLeast(0)
             val forPlan = ((target?.quantity ?: 0) - planReady - assigned).coerceAtLeast(0).toInt()
             val deferred = deferrals[key]?.takeUnless { it.preparation && liveRemaining > 0 }

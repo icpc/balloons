@@ -112,7 +112,7 @@ fun Application.balloonsModule(
         inflationController(database.inflationRepository, eventStream, palette, inflationAccess)
         adminController(volunteerRepository)
         authController(secretKeyRepository, volunteerRepository, disableRegistration)
-        contestController(eventStream, webSocketAuthenticator, lang, disableRegistration, inflationAccess)
+        contestController(eventStream, webSocketAuthenticator, lang, disableRegistration, inflationAccess, palette)
         route("/") {
             install(CachingHeaders) {
                 options { call, _ ->

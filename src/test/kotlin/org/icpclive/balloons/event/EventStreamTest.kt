@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.icpclive.balloons.FakeCds
 import org.icpclive.balloons.TestDatabase
+import org.icpclive.balloons.admin.Role
 import org.icpclive.balloons.inbox
 import org.icpclive.balloons.inflation.InflationCommand
 import org.icpclive.balloons.inflation.InflationPalette
@@ -124,6 +125,32 @@ class EventStreamTest {
             assertEquals("alice", remaining.single().takenBy)
             assertTrue(stream.deliverBatch(id, alice, "alice"))
             assertTrue(snapshot().balloons.values.filterNot { it.isFTS }.all { it.delivered })
+        }
+
+    @Test
+    fun `manager confirmation applies only to the selected balloon and its current carrier`() =
+        streamTest(listOf(Seat("B2", 1.0, 1.0, "North"))) {
+            val manager = db.addVolunteer("manager", Role.MANAGER)
+            val alice = db.addVolunteer("alice")
+            val bob = db.addVolunteer("bob")
+            cds.startWithFirstSolves()
+            cds.run("a", "t1", "A")
+            cds.run("b", "t1", "B")
+            awaitRegularBalloons("a", "b")
+            assertTrue(stream.takeBatch(2, "North", alice, "alice"))
+            val before = snapshot().balloons
+            assertTrue(stream.processCommand(DeliverBalloon("a", onBehalfOf = "alice"), manager))
+            assertEquals(before.getValue("a").copy(delivered = true), snapshot().balloons["a"])
+            assertEquals(before["b"], snapshot().balloons["b"])
+
+            val stale = DeliverBalloon("b", onBehalfOf = "alice")
+            assertTrue(stream.processCommand(DropBalloon("b"), alice))
+            assertFalse(stream.processCommand(stale, manager))
+            assertTrue(stream.processCommand(TakeBalloon("b"), bob))
+            assertFalse(stream.processCommand(stale, manager))
+            db.module.volunteerRepository.updateFlags(manager, canManage = false)
+            assertFalse(stream.processCommand(DeliverBalloon("b", onBehalfOf = "bob"), manager))
+            assertFalse(snapshot().balloons.getValue("b").delivered)
         }
 
     @Test

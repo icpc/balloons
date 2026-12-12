@@ -31,8 +31,17 @@ export default {
   navigation: {
     queue: 'Очередь',
     delivered: 'Доставлено',
+    deliveryMap: 'Схема доставок',
     standings: 'Таблица',
     volunteers: 'Волонтёры',
+  },
+  deliveryMap: {
+    title: 'Доставлено по столам',
+    hint: 'Одна точка — один доставленный шар. Нажмите на стол, чтобы сверить цвета и задачи.',
+    total: 'Доставлено · {{n}}',
+    unknown: 'Без цвета',
+    unmapped: 'Столы вне схемы',
+    noSeats: 'Для этого холла нет схемы рассадки.',
   },
   demo: {
     title: 'Демопрогон',
@@ -165,6 +174,7 @@ export default {
     inProgress: 'В пути',
     actions: {
       done: 'Готово',
+      doneAt: 'Готово, задача {{problem}}, стол {{place}}',
       drop: 'Отказаться',
       loss: 'Потерян',
       take: 'Взять',

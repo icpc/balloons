@@ -110,20 +110,33 @@ class BalloonRepository(
             .awaitSingle() > 0
 
     /**
+     * Check the manager's current permissions and the carrier seen on screen in the same update.
      * @return `true` if balloon is delivered (even if it already was), `false` otherwise
      */
     suspend fun deliverBalloon(
         balloon: Balloon,
         volunteerId: Long,
-    ): Boolean =
-        jooq.update(BALLOON)
+        onBehalfOf: String? = null,
+    ): Boolean {
+        val allowed =
+            if (onBehalfOf == null) {
+                BALLOON.VOLUNTEER_ID.eq(volunteerId)
+            } else {
+                val carrierId = jooq.select(VOLUNTEER.ID).from(VOLUNTEER).where(VOLUNTEER.LOGIN.eq(onBehalfOf))
+                val manager =
+                    jooq.selectOne().from(VOLUNTEER)
+                        .where(VOLUNTEER.ID.eq(volunteerId), VOLUNTEER.CAN_ACCESS.eq(true), VOLUNTEER.CAN_MANAGE.eq(true))
+                BALLOON.VOLUNTEER_ID.eq(carrierId).andExists(manager)
+            }
+        return jooq.update(BALLOON)
             .set(BALLOON.DELIVERED, true)
             .where(
                 BALLOON.PROBLEM_ID.eq(balloon.problemId),
                 BALLOON.TEAM_ID.eq(balloon.teamId),
-                BALLOON.VOLUNTEER_ID.eq(volunteerId),
+                allowed,
             )
             .awaitSingle() > 0
+    }
 
     suspend fun setReservedBatch(
         balloon: Balloon,

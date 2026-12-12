@@ -180,6 +180,8 @@ For Saint Petersburg, copy `release-archive/examples/seating.json` into the cont
 
 On the queue page, available first-to-solve (FTS) balloons have a separate collapsible list. Volunteers claim and deliver them individually. The regular queue and batch picker exclude FTS balloons.
 
+Admins can press **Done** beside a balloon in **In progress** to confirm delivery on behalf of its carrier. The volunteer keeps credit for the delivery. Other balloons in the same batch stay on the route.
+
 **All halls** shows the individual queue and your existing deliveries. The map and batch picker appear only after you choose a hall with a seating plan. Both availability and automatic pickup require a specific hall on the server. A route can only be extended automatically within its original hall. Switch back to that hall for bulk actions. Individual delivery and return remain available across filters.
 
 Choose a quantity to take a batch of regular balloons. Within that hall, the picker looks for a continuous horizontal segment that can supply the whole batch. Ties go to the segment with the oldest submission. For example, with one balloon per table at 100–104 and 110–119, a request for seven can go to 110–116 even when table 100 has waited longer.
@@ -195,6 +197,10 @@ When an inflation operator is configured, the St Petersburg (`spb`) picker count
 The picker chooses rows using the number of requests their ready stock can fill. Within a row it takes the color with the largest remaining stock first. Ties favor colors being inflated, followed by the earliest eligible color in any running station's queue, then distance and submission time. When a color runs out, the picker skips it and continues along the route. If three balloons are ready for a request of five, the volunteer receives three and can add more after the next inflation batch.
 
 The volunteer sees stops in visiting order, starting at the oldest submission and visiting the nearest remaining stop in the current row before switching rows. Each stop shows the problem letters and colors to deliver. Tapping a stop zooms the map. With multiple stops left, **Done** beside a table marks its balloons delivered and removes that stop from the route. Use the batch delivery button for the last table. The batch survives reconnects and can be marked delivered together. Use **Return batch** to put all its undelivered balloons back in the queue in submission order. Taking a regular balloon from the available queue adds its table and color to the same route. Use **Add more balloons** to extend the route by quantity. The web client sends the displayed reservations with batch actions so a stale tab cannot confirm a changed set of balloons.
+
+### Delivery map
+
+Managers can open **Delivery map** (`/delivery-map`) to check deliveries by hall and table. Each dot represents one confirmed delivery, including first-to-solve balloons. Select a table to see counts by physical color and the corresponding problem letters. Striped dots mark balloons without a color. Deliveries to tables without coordinates appear below the plan. The map updates live and has no delivery controls.
 
 ## Inflation station
 
@@ -220,7 +226,7 @@ Restarting the server preserves the plan, progress and current batches. A fresh 
 
 ### Live assignments
 
-The server assigns one color at a time. It subtracts opening stock, completed production and active reservations from ordinary solves of that color by teams whose `hall` is `spb` in `custom-fields.csv`. The same hall rule applies to the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
+The server assigns one color at a time. It compares ordinary solves still waiting for a balloon with ready stock and active reservations for that color. Only teams whose `hall` is `spb` in `custom-fields.csv` enter this queue and the count awaiting color. The delivery page has its own hall selector. First-to-solve balloons are excluded. Solves awaiting a color enter demand when the contest feed supplies it. The queue view shows unassigned demand and reservations across stations.
 
 **Space** confirms the current batch. **Right Shift + minus** releases it and defers the color on this station for the configured number of completed batches. Skipping a preparation batch never delays a team request. Use **Restore now** to end a deferral early. **Partial batch** records the actual count. **Undo** reverses the last confirmed quantity only if the free stock covers the correction. Undoing a live batch releases its automatically assigned successor. Undoing preparation preserves subsequent assignments and recalculates the remaining demand. **Pause** takes effect after the current batch. A reload restores the current reservation, and a settings change applies to subsequent assignments.
 

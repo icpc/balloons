@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Seat } from '../types';
+import { seatSpacing } from '../util/seatSpacing';
 
 interface Props {
   seats: Seat[]
@@ -7,18 +8,10 @@ interface Props {
   focus: string | null
 }
 
-function minGap(values: number[]) {
-  const sorted = Array.from(new Set(values)).sort((a, b) => a - b);
-  return sorted.length > 1 ? Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])) : undefined;
-}
-
 export default function SeatingMap({ seats, stops, focus }: Props) {
   const { t } = useTranslation();
   if (!seats.length) return null;
-  const xs = seats.map(s => s.x);
-  const ys = seats.map(s => s.y);
-  const dx = minGap(xs) ?? minGap(ys) ?? 1;
-  const dy = minGap(ys) ?? dx;
+  const { xs, ys, dx, dy } = seatSpacing(seats);
   const w = dx * 0.92;
   const h = Math.min(dy * 0.90, dx * 0.85);
   const left = Math.min(...xs) - dx;

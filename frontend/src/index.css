@@ -374,6 +374,34 @@ dialog form:last-of-type {
   margin-right: 0.3em;
 }
 
+.in-progress-actions {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  overflow-wrap: anywhere;
+}
+
+.in-progress-actions button {
+  flex: none;
+  margin-block: .125rem;
+  padding: .35rem .8rem;
+  min-height: 2.75rem;
+  font-size: 1rem;
+  font-weight: 650;
+  color: #185b4b;
+  background: white;
+  border-color: #99b6a9;
+}
+
+.in-progress-actions button:hover {
+  background: #e3eee7;
+}
+
+.in-progress-actions button:disabled {
+  opacity: .52;
+  cursor: default;
+}
+
 .balloon-row .team-name {
   font-size: 0.75em;
   min-width: 250px;

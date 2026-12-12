@@ -12,9 +12,17 @@ export interface Info {
   canAccess?: boolean
   canInflate?: boolean
   canManage?: boolean
+  deliveryPalette?: PaletteColor[] | null
   status: string
   language: 'RU' | 'EN'
 };
+
+export interface PaletteColor {
+  hex: string
+  aliases: string[]
+  en: string
+  ru: string
+}
 
 export interface Volunteer {
   id: number
@@ -81,4 +89,4 @@ export type WebSocketMessage = Event | State | { error: string };
 export type Command
   = | { type: 'takeBalloon', runId: string }
     | { type: 'dropBalloon', runId: string }
-    | { type: 'deliverBalloon', runId: string };
+    | { type: 'deliverBalloon', runId: string, onBehalfOf?: string };
